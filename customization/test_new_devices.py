@@ -81,6 +81,9 @@ Future<void> main() async {
             self.assertIn('height: 140 + extraHeight',view)
             self.assertIn('height: 42 + extraHeight',view)
             card=(root/'flutter/lib/common/widgets/rdgen_new_devices.dart').read_text(encoding='utf-8')
+            self.assertIn("import '../../common/formatter/id_formatter.dart';", card)
+            self.assertIn('String formatID(String id)',
+                (root/'flutter/lib/common/formatter/id_formatter.dart').read_text(encoding='utf-8'))
             self.assertNotIn('Positioned(',card)
             self.assertIn('isConfirmedUngrouped',card)
             for name in ['common/widgets/peer_tab_page.dart','common/widgets/peers_view.dart','common/widgets/rdgen_new_devices.dart','models/peer_model.dart']:

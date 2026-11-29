@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../common.dart';
+import '../../common/formatter/id_formatter.dart';
 import '../../models/peer_model.dart';
 import '../../models/peer_tab_model.dart';
 import 'peers_view.dart';
