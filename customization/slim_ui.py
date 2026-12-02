@@ -6,6 +6,8 @@ from pathlib import Path
 # The layout reuses the upstream title, autocomplete and action widgets.
 CONNECTION_LAYOUT_HASHES = {
     '144176683be03e37c3fa4e9a9ae504a69b0a57de6a8e4daf265d94e689407151',
+    # 1.5.3 adds the request-approval submenu; all density hooks remain intact.
+    '58627377139d10c1dbd693ae321809d196200a838e36166b0ce88cc5686afea1',
 }
 
 

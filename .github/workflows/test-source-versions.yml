@@ -23,6 +23,7 @@ jobs:
         source:
           - {version: '1.5.0', ref: 'fada664df7a294d1d1a9ca3e7cd3637069122f17'}
           - {version: '1.5.1', ref: '23e5bb471a040d62f0a6ad52591fb30784265b73'}
+          - {version: '1.5.3', ref: '95cca3f661f635b3cc85c04935fe8d96d8f432ef'}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,6 +59,8 @@ jobs:
         run: python -m unittest discover -s generator/customization -p test_desktop_chrome.py
       - name: Test saved-password removal in all peer menus
         run: python -m unittest discover -s generator/customization -p test_peer_password_menu.py
+      - name: Test device actions and upstream request approval menus
+        run: python -m unittest discover -s generator/customization -p test_device_menu.py
       - name: Test desktop text and icon navigation switch
         run: python -m unittest discover -s generator/customization -p test_navigation.py
       - name: Test session title rules and desktop source compatibility

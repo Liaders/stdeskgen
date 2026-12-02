@@ -1,7 +1,7 @@
 """Client display/file versions are four-part; Cargo/protocol keep the upstream version."""
 import re
 
-SUPPORTED_BASES = ('1.5.0', '1.5.1')
+SUPPORTED_BASES = ('1.5.0', '1.5.1', '1.5.3')
 
 
 def parts(base, display):

@@ -7,7 +7,7 @@
     const defaults = {accent: '#0071FF', button: '#2C8CFF'};
     let rawError = '';
     const allowed = ['schema_version', 'accent', 'button', 'navigation', 'group_width', 'address_book_width', 'device_names', 'resizable_panels', 'colleagues', 'slim_ui', 'organizations'];
-    const supported = () => ['windows', 'linux', 'macos'].includes(el('id_platform').value) && ['1.5.0','1.5.1'].includes(el('id_version').value);
+    const supported = () => ['windows', 'linux', 'macos'].includes(el('id_platform').value) && ['1.5.0','1.5.1','1.5.3'].includes(el('id_version').value);
 
     function validate(profile) {
         if (!profile || Array.isArray(profile) || typeof profile !== 'object' || profile.schema_version !== 1)
@@ -62,7 +62,7 @@
             if (enabled.checked && rawError) throw Error(rawError);
             raw.value = enabled.checked ? JSON.stringify(readControls()) : '';
             if (enabled.checked && !supported()) {
-                status.textContent = 'Appearance customization supports Windows x64, Linux and macOS / RustDesk 1.5.0/1.5.1. Windows x86 uses Sciter: turn appearance customization off for this target. Your settings are preserved.';
+                status.textContent = 'Appearance customization supports Windows x64, Linux and macOS / RustDesk 1.5.0/1.5.1/1.5.3. Windows x86 uses Sciter: turn appearance customization off for this target. Your settings are preserved.';
                 return !forBuild;
             }
             status.textContent = enabled.checked ? 'Appearance settings will be applied to the client.' : 'The original client appearance will be used.';
@@ -98,7 +98,7 @@
         updateControls();
         // Preserve the loaded JSON exactly until a control is edited.
         status.textContent = rawError || (enabled.checked && !supported()
-            ? 'This profile requires Windows x64, Linux or macOS / RustDesk 1.5.0/1.5.1. Windows x86 uses Sciter. Settings are preserved.'
+            ? 'This profile requires Windows x64, Linux or macOS / RustDesk 1.5.0/1.5.1/1.5.3. Windows x86 uses Sciter. Settings are preserved.'
             : (enabled.checked ? 'Appearance profile loaded.' : 'The original client appearance will be used.'));
     }
 
