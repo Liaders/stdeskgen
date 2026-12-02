@@ -69,7 +69,8 @@ def apply(root):
           throw StateError('Other display windows are still open');
         }
         final result = await rustDeskWinManager.call(WindowType.Main,
-          'rdgen-new-organization-session', {'id': widget.id, 'group_id': group, 'session_id': widget.ffi.sessionId.toString()});
+          'rdgen-new-organization-session', {'id': widget.id, 'group_id': group,
+            'session_id': widget.ffi.sessionId.toString(), 'loginMethod': widget.ffi.ffiModel.rdgenLoginMethod});
         if (result.result is! int || result.result < 0) throw StateError('New session window unavailable');
         if (mounted && !widget.ffi.closed) closeConnection(id: widget.id);
       }

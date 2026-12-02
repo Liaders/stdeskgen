@@ -20,6 +20,7 @@ def apply(root, desktop=True):
     replace("import 'dart:async';", "import 'dart:async';\nimport 'rdgen_session_work_groups.dart';\nimport 'rdgen_session_work_groups_ui.dart';\nimport 'rdgen_session_organization.dart';")
     replace('  void _queryAuditGuid(String peerId) async {', '''  String? _rdgenWorkGroupConnectionId;
   int? rdgenPreferredWorkGroupId;
+  String rdgenLoginMethod = '';
   bool rdgenPreflightDone = false;
   final rdgenOrganization = RdgenSessionOrganization();
 
