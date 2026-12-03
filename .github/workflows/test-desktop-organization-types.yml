@@ -1,24 +1,11 @@
 name: Check desktop organization types
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        type: choice
-        default: '1.5.3'
-        options: ['1.5.1', '1.5.3']
-  workflow_call:
-    inputs:
-      version:
-        type: string
-        default: '1.5.3'
+  workflow_dispatch: {}
+  workflow_call: {}
 permissions:
   contents: read
   actions: read
 jobs:
-  bridge:
-    uses: ./.github/workflows/bridge.yml
-    with:
-      version: ${{ inputs.version }}
   windows-cursor:
     runs-on: windows-latest
     timeout-minutes: 10
@@ -27,7 +14,6 @@ jobs:
       - name: Check Windows cursor adapter against WinAPI
         run: python customization/check_headless_cursor.py --output "${{ runner.temp }}/cursor-check"
   analyze:
-    needs: bridge
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -37,11 +23,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: rustdesk/rustdesk
-          ref: refs/tags/${{ inputs.version }}
+          ref: '23e5bb471a040d62f0a6ad52591fb30784265b73'
           path: rustdesk
       - uses: actions/download-artifact@v4
         with:
           name: bridge-artifact
+          run-id: 43413427004
+          github-token: ${{ github.token }}
           path: rustdesk
       - uses: subosito/flutter-action@v2
         with:

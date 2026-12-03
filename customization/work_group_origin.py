@@ -16,29 +16,18 @@ def apply(root):
         edits[name] = text.replace(old, new)
 
     common = 'flutter/lib/common.dart'
-    manager = 'flutter/lib/utils/multi_window_manager.dart'
-    remote = 'flutter/lib/desktop/pages/remote_page.dart'
-    # Older tags have no named loginMethod argument. Verify the three callers
-    # agree with RemotePage before emitting version-specific Dart.
-    approval = 'final String loginMethod;' in read(remote)
-    for file, declaration in ((common, 'connect(BuildContext context, String id,'),
-                              (manager, 'Future<MultiWindowCallResult> newSession('),
-                              (manager, 'Future<MultiWindowCallResult> newTerminal(')):
-        signature = read(file).split(declaration, 1)[1].split('}) async {', 1)[0]
-        if ("String loginMethod = ''" in signature) != approval:
-            raise ValueError('Inconsistent loginMethod signature: '+declaration)
-    login_arg = 'loginMethod: loginMethod, ' if approval else ''
     change(common, "import 'dart:async';", "import 'dart:async';\nimport 'models/rdgen_work_group_origin.dart';")
     change(common, "  if (id == '') return;", """  final organization = RdgenWorkGroupOrigin.read(context);
   if (organization != null && rdgenLaunchingWorkGroup != organization) {
     return runZoned(() => connect(context, id,
       isFileTransfer: isFileTransfer, isViewCamera: isViewCamera,
       isTerminal: isTerminal, isTcpTunneling: isTcpTunneling, isRDP: isRDP,
-      """+login_arg+"""forceRelay: forceRelay, password: password, connToken: connToken,
+      forceRelay: forceRelay, password: password, connToken: connToken,
       isSharedPassword: isSharedPassword),
       zoneValues: {rdgenWorkGroupZoneKey: organization});
   }
   if (id == '') return;""")
+    manager = 'flutter/lib/utils/multi_window_manager.dart'
     change(manager, "import 'dart:convert';", "import 'dart:convert';\nimport 'dart:async';\nimport '../models/rdgen_work_group_origin.dart';\nimport '../models/rdgen_organization_preflight.dart';")
     change(manager, '''  }) async {
     var params = {
@@ -47,7 +36,7 @@ def apply(root):
       final intent = await rdgenOrganizationPreflight(remoteId);
       if (!intent.proceed) return MultiWindowCallResult(kInvalidWindowId, null);
       return runZoned(() => newSession(type, methodName, remoteId, windows,
-        '''+login_arg+'''password: password, forceRelay: forceRelay, switchUuid: switchUuid,
+        password: password, forceRelay: forceRelay, switchUuid: switchUuid,
         isRDP: isRDP, isSharedPassword: isSharedPassword, connToken: connToken),
         zoneValues: intent.zoneValues);
     }
@@ -58,7 +47,7 @@ def apply(root):
     if (!rdgenPreflightChecked) {
       final intent = await rdgenOrganizationPreflight(remoteId);
       if (!intent.proceed) return MultiWindowCallResult(kInvalidWindowId, null);
-      return runZoned(() => newTerminal(remoteId, '''+login_arg+'''password: password,
+      return runZoned(() => newTerminal(remoteId, password: password,
         isSharedPassword: isSharedPassword, forceRelay: forceRelay, connToken: connToken),
         zoneValues: intent.zoneValues);
     }
@@ -80,9 +69,6 @@ def apply(root):
             if n != 1: raise ValueError('Missing session initialization: '+kind)
         else:
             text = text.replace('      forceRelay: widget.forceRelay,', '      rdgenWorkGroupId: widget.rdgenWorkGroupId,\n      rdgenPreflightDone: widget.rdgenPreflightDone,\n      forceRelay: widget.forceRelay,', 1)
-        if kind == 'remote' and approval:
-            text = text.replace('_ffi.ffiModel.rdgenPreferredWorkGroupId =',
-                                '_ffi.ffiModel.rdgenLoginMethod = widget.loginMethod;\n    _ffi.ffiModel.rdgenPreferredWorkGroupId =', 1)
         edits[page] = text
         tab = f'flutter/lib/desktop/pages/{kind}_tab_page.dart'
         text = read(tab)
@@ -112,20 +98,17 @@ def apply(root):
         final group = call.arguments['group_id'];
         if (peer is! String || peer.isEmpty || group is! int || group <= 0) return null;
         final previous = call.arguments['session_id'];
-        final loginMethod = call.arguments['loginMethod'];
-        if (loginMethod is! String) return null;
         if (previous is! String || previous.isEmpty) return null;
         final session = SessionID(previous);
         if (!bind.willSessionCloseCloseSession(sessionId: session)) return null;
         // Complete removal from RustDesk's peer-keyed session registry before opening.
         // This runs in the main engine and survives disposal of the old remote window.
         await bind.sessionClose(sessionId: session);
-        return await rustDeskWinManager.rdgenNewOrganizationSession(peer, group, loginMethod);
+        return await rustDeskWinManager.rdgenNewOrganizationSession(peer, group);
       } else if (call.method == kWindowConnect) {""")
-    change(manager, '  Future<int> newSessionWindow(', """  Future<int> rdgenNewOrganizationSession(String peer, int group, String loginMethod) =>
+    change(manager, '  Future<int> newSessionWindow(', """  Future<int> rdgenNewOrganizationSession(String peer, int group) =>
     newSessionWindow(WindowType.RemoteDesktop, peer, jsonEncode({
       'type': WindowType.RemoteDesktop.index, 'id': peer,
-      if (loginMethod.isNotEmpty) 'loginMethod': loginMethod,
       'rdgen_work_group_id': group, 'rdgen_preflight_done': true,
     }), _remoteDesktopWindows, false);
 

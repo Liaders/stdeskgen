@@ -55,14 +55,14 @@ def generate_custom_client(params, full_url):
     except ValueError as exc:
         return {'success': False, 'error': str(exc), 'status_code': 400}
     local_mode = _settings.LOCAL_GITHUB_BUILD
-    if local_mode and (platform not in ('windows', 'windows-x86', 'linux', 'macos', 'android') or version not in ('1.5.0','1.5.1','1.5.3') or params.get('sh_secret_field')):
-        return {'success': False, 'error': 'Local GitHub builds support Windows, Linux, macOS and Android with RustDesk 1.5.0/1.5.1/1.5.3.', 'status_code': 400}
+    if local_mode and (platform not in ('windows', 'windows-x86', 'linux', 'macos', 'android') or version not in ('1.5.0','1.5.1') or params.get('sh_secret_field')):
+        return {'success': False, 'error': 'Local GitHub builds support Windows, Linux, macOS and Android with RustDesk 1.5.0/1.5.1.', 'status_code': 400}
     from updates.config import validate as validate_update_config
     try:
         raw_updates = params.get('updates_config')
         if params.get('auto_update_enabled') is False:
             raw_updates = None
-        elif local_mode and not raw_updates and platform in ('windows','windows-x86') and version in ('1.5.0','1.5.1','1.5.3') and params.get('installation', 'installationY') == 'installationY' and params.get('direction', 'both') != 'outgoing' and not selfhosted and not params.get('update_public_key'):
+        elif local_mode and not raw_updates and platform in ('windows','windows-x86') and version in ('1.5.0','1.5.1') and params.get('installation', 'installationY') == 'installationY' and params.get('direction', 'both') != 'outgoing' and not selfhosted and not params.get('update_public_key'):
             raw_updates = {'base_url':'https://desk.status16.ru/client', 'product':'statusdesk', 'channel':'stable', 'revision':1}
         updates_config = validate_update_config(raw_updates, version, platform)
         if updates_config and (selfhosted or params.get('update_public_key')):

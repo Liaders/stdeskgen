@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-SUPPORTED_VERSIONS = ("1.5.0", "1.5.1", "1.5.3")
+SUPPORTED_VERSIONS = ("1.5.0", "1.5.1")
 
 
 def apply(root, version, profile, check=False, desktop_navigation=True):

@@ -36,13 +36,3 @@ class UIProfileTests(SimpleTestCase):
         self.assertFalse(errors)
         self.assertEqual(cleaned['ui_profile'], '')
 
-    def test_153_desktop_profiles_and_android_configuration_are_accepted(self):
-        for platform in ('windows', 'linux', 'macos', 'android'):
-            with self.subTest(platform=platform):
-                params = {'exename': 'StatusDesk', 'version': '1.5.3', 'platform': platform}
-                if platform != 'android':
-                    params['ui_profile'] = self.profile
-                cleaned, errors = validate_generate_params(params)
-                self.assertFalse(errors)
-                self.assertEqual(cleaned['version'], '1.5.3')
-

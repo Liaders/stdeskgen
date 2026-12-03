@@ -11,15 +11,13 @@ def apply(root):
             raise ValueError('Incompatible device menu: '+old[:100])
         source = source.replace(old, new)
     source = "import '../../models/rdgen_device_menu.dart';\n" + source
-    shared_connections = 'Future<List<MenuEntryBase<String>>> _buildConnectionMenuItems(' in source
-    title = "peer.alias.isEmpty\n          ? translate('Connect')\n          : '${translate('Connect')} ${peer.id}'"
-    change(title if shared_connections else '('+title+')', "translate('Connect')")
+    change("(peer.alias.isEmpty\n          ? translate('Connect')\n          : '${translate('Connect')} ${peer.id}')", "translate('Connect')")
     change('      _connectAction(context),', '''      _connectAction(context),
       if (isDesktop && RdgenDeviceOrganizationOrigin.of(context))
         MenuEntryButton<String>(childBuilder: (style) => Text(translate('Add organization'), style: style),
           proc: () => rdgenManageDevice(context, peer.id), padding: menuPadding, dismissOnClicked: true),
       MenuEntryButton<String>(childBuilder: (style) => Text(translate('Copy ID'), style: style),
-        proc: () => Clipboard.setData(ClipboardData(text: peer.id)), padding: menuPadding, dismissOnClicked: true),''', 1 if shared_connections else 5)
+        proc: () => Clipboard.setData(ClipboardData(text: peer.id)), padding: menuPadding, dismissOnClicked: true),''', 5)
     # Existing Rename entries in all tabs now invoke the authenticated alias API.
     change('''        String oldName = await _getAlias(id);''', '''        if (isDesktop) { await rdgenManageDevice(context, id, aliasOnly: true); return; }
         String oldName = await _getAlias(id);''')

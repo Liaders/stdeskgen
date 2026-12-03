@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import tomllib
 import unittest
 
 from session_work_groups import apply
@@ -21,7 +20,7 @@ class SessionWorkGroupTests(unittest.TestCase):
             root = Path(directory)
             data = subprocess.check_output(['git', '-c', f'safe.directory={source.as_posix()}',
                 '-C', str(source), 'archive', os.environ.get('RUSTDESK_TEST_REF', 'HEAD'),
-                'Cargo.toml', 'flutter/lib', 'src/lang'])
+                'flutter/lib', 'src/lang'])
             with tarfile.open(fileobj=io.BytesIO(data)) as archive:
                 archive.extractall(root, filter='data')
             path = root/'flutter/lib/models/model.dart'
@@ -31,21 +30,6 @@ class SessionWorkGroupTests(unittest.TestCase):
             apply(root)
             text = path.read_text(encoding='utf-8')
             updated_toolbar = toolbar.read_text(encoding='utf-8')
-            common = (root/'flutter/lib/common.dart').read_text(encoding='utf-8')
-            manager = (root/'flutter/lib/utils/multi_window_manager.dart').read_text(encoding='utf-8')
-            remote = (root/'flutter/lib/desktop/pages/remote_page.dart').read_text(encoding='utf-8')
-            approval = 'final String loginMethod;' in remote
-            for name, body in [('connect', common), ('newSession', manager), ('newTerminal', manager)]:
-                # Check the recursive call itself, not the upstream serialization below it.
-                call = body.split('return runZoned(() => '+name+'(', 1)[1].split('zoneValues:', 1)[0]
-                self.assertEqual(call.count('loginMethod: loginMethod'), int(approval), name)
-            if approval:
-                self.assertIn('rdgenLoginMethod = widget.loginMethod;', remote)
-                self.assertIn("'loginMethod': widget.ffi.ffiModel.rdgenLoginMethod", updated_toolbar)
-                home = (root/'flutter/lib/desktop/pages/desktop_home_page.dart').read_text(encoding='utf-8')
-                self.assertIn("final loginMethod = call.arguments['loginMethod'];", home)
-                self.assertIn('rdgenNewOrganizationSession(peer, group, loginMethod)', home)
-                self.assertIn("if (loginMethod.isNotEmpty) 'loginMethod': loginMethod,", manager)
             for name in ['_ControlMenu', '_DisplayMenu', '_KeyboardMenu', '_ChatMenu', '_VoiceCallMenu', '_RecordMenu', '_CloseMenu']:
                 start = original_toolbar.index('class '+name+' ')
                 end = original_toolbar.find('\nclass ', start+1)
@@ -59,8 +43,7 @@ class SessionWorkGroupTests(unittest.TestCase):
             self.assertNotIn('mainSetLocalOption', text[text.index('  String? _rdgen'):text.index('  void _queryAuditGuid')])
             apply_titles(root)
             apply_desktop(root, {'slim_ui': True})
-            base = tomllib.loads((root/'Cargo.toml').read_text(encoding='utf-8'))['package']['version']
-            apply_profile(root, base, {'schema_version': 1, 'device_names': True, 'colleagues': True, 'organizations': True})
+            apply_profile(root, '1.5.1', {'schema_version': 1, 'device_names': True, 'colleagues': True, 'organizations': True})
             self.assertIn('preferredGroupId: rdgenPreferredWorkGroupId', text)
             self.assertIn('("Confirm", "Подтвердить")', (root/'src/lang/ru.rs').read_text(encoding='utf-8'))
             self.assertIn('dismissAllExceptTag', text)

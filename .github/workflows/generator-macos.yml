@@ -71,7 +71,6 @@ jobs:
     uses: ./.github/workflows/bridge.yml
     with:
       version: ${{ inputs.version }}
-      generate_modern_bridge: ${{ inputs.version == '1.5.3' }}
 
   build-for-macos:
     name: ${{ matrix.job.target }}
@@ -346,19 +345,9 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
-          flutter-version: ${{ inputs.version == '1.5.3' && matrix.job.arch == 'aarch64' && '3.44.9' || env.FLUTTER_VERSION }}
-
-      - name: Prepare Flutter 3.44 for macOS ARM64
-        if: ${{ inputs.version == '1.5.3' && matrix.job.arch == 'aarch64' }}
-        shell: bash
-        run: |
-          flutter config --no-enable-swift-package-manager
-          brew install gnu-sed
-          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
-          bash .github/patches/apply_flutter_3.44_source_patches.sh
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Patch flutter
-        if: ${{ inputs.version != '1.5.3' || matrix.job.arch != 'aarch64' }}
         continue-on-error: true
         run: |
             cd $(dirname $(dirname $(which flutter)))
@@ -514,7 +503,7 @@ jobs:
       - name: Restore bridge files
         uses: actions/download-artifact@master
         with:
-          name: ${{ inputs.version == '1.5.3' && matrix.job.arch == 'aarch64' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
+          name: bridge-artifact
           path: ./
 
       - name: Restore vcpkg installed cache
