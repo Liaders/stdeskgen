@@ -87,9 +87,14 @@ def apply(root, display):
       };
       closeConnection();
     }
+    final deviceAlias = org.api?.alias?.trim() ?? '';
     final List<PopupMenuEntry<int>> more = [
       if (org.supported) PopupMenuItem<int>(value: -1,
-        child: Text(org.name ?? translate('Assign organization'))),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(org.name ?? translate('Assign organization')),
+          if (deviceAlias.isNotEmpty) Text(deviceAlias, maxLines: 2, overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall),
+        ])),
       if (org.canAssignAlias) PopupMenuItem<int>(value: -2,
         child: Text(translate('Edit device alias'))),'''.replace('LOGIN_CAPTURE',
         'final method = widget.loginMethod;' if login_method else '').replace('LOGIN_PASS',

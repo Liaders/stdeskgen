@@ -11,10 +11,19 @@ import test_slim_ui
 class OrganizationsTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('dart'), 'Dart SDK is available on CI')
     def test_saved_lists_restore_before_network_and_keep_server_scope(self):
+        self._check_saved_lists(False)
+
+    @unittest.skipUnless(shutil.which('dart'), 'Dart SDK is available on CI')
+    def test_android_retains_separate_snapshots_and_rejects_stale_credentials(self):
+        self._check_saved_lists(True)
+
+    def _check_saved_lists(self, android):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             test_slim_ui.SlimUiTests.fixture(self, root)
-            apply(root, '1.5.1', {'schema_version': 1, 'organizations': True, 'device_names': True})
+            (root/'flutter/pubspec.yaml').write_text('name: fixture\ndependencies:\n', encoding='utf-8')
+            apply(root, '1.5.1', {'schema_version': 1, 'organizations': True, 'device_names': True},
+                  android_devices=android)
             model = (root/'flutter/lib/models/group_model.dart').read_text(encoding='utf-8')
             save = model[model.index('  void _saveCache()'):model.index('  Future<void>? _rdgenCacheLoading;')]
             load = model[model.index('  Future<void>? _rdgenCacheLoading;'):model.index('  reset() async {')]
@@ -99,6 +108,36 @@ Future<void> main() async {
 }
 """
             path = root/'early_cache_test.dart'
+            if android:
+                # Exercise the generated storage and restoration code. Only the
+                # hash primitive is substituted in this dependency-free harness.
+                helpers = model[model.index('  String _rdgenCacheKey('):model.index('  Future<void> pull(')]
+                harness = harness.replace('const isDesktop = true;', '''const isDesktop = false, isAndroid = true;
+class TestDigest { String convert(List<int> input) => base64Url.encode(input); }
+final sha256 = TestDigest();''').replace(
+                    'class User {', "class Name { String value = 'A'; }\nclass User { final userName = Name();").replace(
+                    '  String _rdgenServer', helpers+"  String? _rdgenToken = 'account-a';\n  String _rdgenOwner = 'A';\n  String? _rdgenServer")
+                harness = harness.replace('  gFFI.userModel.network.complete();', '''  bind.server = 'https://console.test';
+  Future<void> save(String owner, String token, String server) async {
+    gFFI.userModel.userName.value = owner;
+    bind.options['access_token'] = token;
+    bind.server = server;
+    final m = Model().._rdgenOwner = owner.._rdgenToken = token.._rdgenServer = server;
+    m.peers.add(Row('$owner@$server'));
+    m._saveCache();
+    await Future<void>.delayed(Duration.zero);
+  }
+  await save('B', 'account-b', bind.server);
+  await save('A', 'account-c', 'https://other.test');
+  check(bind.options.keys.where((k) => k.startsWith('rdgen-accessible-cache-v2-')).length == 3);
+  final third = Model(); await third.loadCache();
+  check(third.peers.single.name == 'A@https://other.test');
+  bind.server = 'https://console.test';
+  bind.options['access_token'] = 'account-a';
+  final first = Model(); await first.loadCache(); check(first.peers.single.name == 'PC');
+  bind.options['access_token'] = 'expired-or-replaced';
+  final fresh = Model(); await fresh.loadCache(); check(fresh.peers.isEmpty);
+  gFFI.userModel.network.complete();''')
             path.write_text(harness, encoding='utf-8')
             result = subprocess.run([shutil.which('dart'), str(path)],
                                     capture_output=True, text=True, timeout=60)

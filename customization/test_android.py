@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -76,13 +77,23 @@ class AndroidSourceTests(unittest.TestCase):
             self.assertIn('tab != PeerTabIndex.ab', card)
             self.assertIn('await gFFI.abModel.changeAlias(id: id, alias: newName)', card)
             self.assertNotIn('rdgen_ab_local_alias', card)
+            self.assertEqual(card.count('(isDesktop || isAndroid) && [PeerTabIndex.recent, PeerTabIndex.fav, PeerTabIndex.ab].contains(widget.tab) ? formatID(peer.id)'), 2)
             self.assertIn('if (!intent.proceed) return;', common)
             self.assertEqual(common.count('rdgenGroup: intent.groupId, rdgenChecked: intent.supported'), 4)
             remote = (root/'flutter/lib/mobile/pages/remote_page.dart').read_text(encoding='utf-8')
             self.assertIn('rdgenStartMobileOrganization(widget.rdgenGroup, widget.rdgenChecked)', remote)
+            self.assertIn("final deviceAlias = org.api?.alias?.trim() ?? '';", remote)
+            self.assertIn('if (deviceAlias.isNotEmpty) Text(deviceAlias', remote)
             self.assertGreater(remote.index('await _rdgenReconnect?.call()'), remote.index('await gFFI.close();'))
             if inputs['VERSION'] == '1.5.3':
                 self.assertIn('loginMethod: method', remote)
+                self.assertIn('final method = widget.loginMethod;', remote)
+                if dart := shutil.which('dart'):
+                    handlers = common[common.index('Future<bool> initUniLinks()'):common.index('connectMainDesktop(String id,')]
+                    harness = Path(__file__).with_name('android_links_test.dart').read_text(encoding='utf-8')
+                    script = root/'android_links_test.dart'
+                    script.write_text(harness.replace('// GENERATED_LINK_HANDLERS', handlers), encoding='utf-8')
+                    subprocess.run([dart, str(script)], check=True, timeout=60)
             self.assertIn('rdgenCheckAndroidUpdate(context)', settings)
             self.assertEqual((root/'flutter/lib/mobile/pages/home_page.dart').read_text(encoding='utf-8'),self.original('flutter/lib/mobile/pages/home_page.dart').decode('utf-8'))
             self.assertFalse((root/'flutter/lib/mobile/pages/rdgen_colleagues_page.dart').exists())

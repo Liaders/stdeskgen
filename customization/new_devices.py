@@ -77,7 +77,7 @@ def add_new_devices(root, edits, replace):
     card_text = edits.get(card_path, card_path.read_text(encoding='utf-8'))
     if card_text.count('    final name = ') != 2: raise ValueError('Incompatible device subtitle anchors')
     edits[card_path] = card_text.replace('    final name = ',
-        '    final name = isDesktop && [PeerTabIndex.recent, PeerTabIndex.fav, PeerTabIndex.ab].contains(widget.tab) ? formatID(peer.id) : ')
+        '    final name = (isDesktop || isAndroid) && [PeerTabIndex.recent, PeerTabIndex.fav, PeerTabIndex.ab].contains(widget.tab) ? formatID(peer.id) : ')
     replace(card, "import 'package:flutter/material.dart';", "import 'package:flutter/material.dart';\nimport 'rdgen_new_device_row_metadata.dart';")
     replace(card, '                isPortrait\n                    ? checkBoxOrActionMorePortrait(peer)', '''                if (RdgenNewDeviceRowMetadata.of(context) != null)
                   RdgenNewDeviceRowMetadata.of(context)!,

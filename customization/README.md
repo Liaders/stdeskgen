@@ -286,7 +286,12 @@ The Android constructor also stages the shared Organizations and New devices
 tabs, the account-scoped device cache and the session organization editor.
 In portrait, selecting an organization opens its device list. The session's
 More menu lets an operator change organization or edit an authorized device
-alias. Android's manual update check reads the published download catalog for
+alias and shows the current alias alongside the organization. Recent and favorite
+cards also show the device ID under the name. The Android cache keeps a separate
+snapshot per server and login. Restoration checks the active session fingerprint.
+A replacement login token triggers an authorized refresh. Existing single-slot
+snapshots can seed the new cache when the server and session match.
+Android's manual update check reads the published download catalog for
 the running ABI and opens the APK in the browser after operator confirmation.
 
 Text tabs move up 3px, use a 28px target and rounded hover surface; the active
