@@ -45,7 +45,7 @@ view and sorting controls. It uses the existing hover-action style and rounded
 under rdgen-navigation-style-v1 takes precedence after restarting the client.
 Text tabs scroll horizontally. Mobile keeps its icon navigation and has no extra
 control; the Android adapter opts out explicitly. Windows x86/Sciter is unchanged.
-Source compatibility checks cover RustDesk 1.5.0 and 1.5.1. Installed clients need
+Source compatibility checks cover RustDesk 1.5.0, 1.5.1 and 1.5.3. Installed clients need
 a new build; a binary/runtime UI check is still required after compilation.
 
 ## Desktop account header and optional Slim UI
@@ -82,7 +82,7 @@ The frame and main content have right padding. Grid sizes and action menus are p
 account group before the colleagues clone is generated. The account header has its
 own small source anchor. The optional Slim UI fingerprint is checked only when
 that feature is requested; changed upstream compact layouts fail explicitly.
-RustDesk 1.5.0/1.5.1 are checked in CI. A binary/runtime UI check is still needed
+RustDesk 1.5.0/1.5.1/1.5.3 are checked in CI. A binary/runtime UI check is still needed
 after compilation. New bases require compatibility review for enabled adapters.
 
 ## Organizations

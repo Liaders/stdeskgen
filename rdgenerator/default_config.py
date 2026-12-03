@@ -4,6 +4,7 @@ from pathlib import Path
 import uuid
 
 from django.conf import settings
+from customization.versioning import DEFAULT_BASE
 
 
 def path():
@@ -21,7 +22,7 @@ def save(config):
 
 def load():
     if not path().exists():
-        save({'version': '1.5.0', 'platform': 'windows', 'exename': 'StatusDesk', 'appname': 'StatusDesk',
+        save({'version': DEFAULT_BASE, 'platform': 'windows', 'exename': 'StatusDesk', 'appname': 'StatusDesk',
               'direction': 'both', 'installation': 'installationY', 'settings': 'settingsY', 'build_number': '', 'auto_update_enabled': True,
               'ui_profile': {'schema_version': 1, 'accent': '#EF7F1A', 'button': '#EF7F1A', 'navigation': 'text',
                              'colleagues': True, 'organizations': True, 'device_names': True, 'resizable_panels': True, 'slim_ui': True,

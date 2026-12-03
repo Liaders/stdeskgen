@@ -67,7 +67,7 @@
             </div>            <section class="section" id="ui-customization" aria-labelledby="ui-title">
                 <h2 id="ui-title">Client appearance</h2>
                 <label><input type="checkbox" id="ui-enabled"> Customize client appearance</label>
-                <p>RustDesk 1.5.0 / 1.5.1: Windows x64, Linux and macOS. Windows x86 uses a legacy Sciter interface; appearance customization is unavailable.</p>
+                <p>RustDesk 1.5.0 / 1.5.1 / 1.5.3: Windows x64, Linux and macOS. Windows x86 uses a legacy Sciter interface; appearance customization is unavailable.</p>
                 <p id="ui-status" role="status" aria-live="polite"></p>
                 <fieldset id="ui-controls" disabled style="border:0;padding:0;min-width:0">
                     <div class="ui-grid">
@@ -561,7 +561,7 @@
         finally{this.disabled=false;}
     };
     function versionChanged(){
-        document.getElementById('base-version-notice').textContent='Наш канал автообновлений доступен для Windows x64/x86 на базе RustDesk 1.5.0 и 1.5.1.';
+        document.getElementById('base-version-notice').textContent='Наш канал автообновлений доступен для Windows x64/x86 на базе RustDesk 1.5.0, 1.5.1 и 1.5.3.';
         showClientVersion();
     }
     document.getElementById('id_version').addEventListener('change',versionChanged);

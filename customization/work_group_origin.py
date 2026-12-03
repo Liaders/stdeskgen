@@ -17,46 +17,20 @@ def apply(root):
 
     common = 'flutter/lib/common.dart'
     change(common, "import 'dart:async';", "import 'dart:async';\nimport 'models/rdgen_work_group_origin.dart';")
-    change(common, "  if (id == '') return;", """  final organization = RdgenWorkGroupOrigin.read(context);
-  if (organization != null && rdgenLaunchingWorkGroup != organization) {
-    return runZoned(() => connect(context, id,
-      isFileTransfer: isFileTransfer, isViewCamera: isViewCamera,
-      isTerminal: isTerminal, isTcpTunneling: isTcpTunneling, isRDP: isRDP,
-      forceRelay: forceRelay, password: password, connToken: connToken,
-      isSharedPassword: isSharedPassword),
-      zoneValues: {rdgenWorkGroupZoneKey: organization});
-  }
-  if (id == '') return;""")
+    # Keep upstream's entire connect body and its parameters in the same closure.
+    # New login options from upstream then propagate without a second argument list.
+    change(common, "  if (id == '') return;", """  if (id == '') return;
+  return rdgenWithWorkGroupOrigin(context, () async {""")
+    change(common, '\n}\n\nMap<String, String> getHttpHeaders()', '\n  });\n}\n\nMap<String, String> getHttpHeaders()')
     manager = 'flutter/lib/utils/multi_window_manager.dart'
-    change(manager, "import 'dart:convert';", "import 'dart:convert';\nimport 'dart:async';\nimport '../models/rdgen_work_group_origin.dart';\nimport '../models/rdgen_organization_preflight.dart';")
-    change(manager, '''  }) async {
-    var params = {
-      "type": type.index,''', '''  }) async {
-    if (!rdgenPreflightChecked) {
-      final intent = await rdgenOrganizationPreflight(remoteId);
-      if (!intent.proceed) return MultiWindowCallResult(kInvalidWindowId, null);
-      return runZoned(() => newSession(type, methodName, remoteId, windows,
-        password: password, forceRelay: forceRelay, switchUuid: switchUuid,
-        isRDP: isRDP, isSharedPassword: isSharedPassword, connToken: connToken),
-        zoneValues: intent.zoneValues);
-    }
-    var params = {
-      "type": type.index,''')
-    change(manager, '''  }) async {
-    // Iterate through terminal windows''', '''  }) async {
-    if (!rdgenPreflightChecked) {
-      final intent = await rdgenOrganizationPreflight(remoteId);
-      if (!intent.proceed) return MultiWindowCallResult(kInvalidWindowId, null);
-      return runZoned(() => newTerminal(remoteId, password: password,
-        isSharedPassword: isSharedPassword, forceRelay: forceRelay, connToken: connToken),
-        zoneValues: intent.zoneValues);
-    }
-    // Iterate through terminal windows''')
-    change(manager, '    final msg = jsonEncode(params);', """    if (rdgenLaunchingWorkGroup != null) {
-      params['rdgen_work_group_id'] = rdgenLaunchingWorkGroup;
-    }
-    if (rdgenPreflightDone) params['rdgen_preflight_done'] = true;
-    final msg = jsonEncode(params);""", 2)
+    change(manager, "import 'dart:convert';", "import 'dart:convert';\nimport '../models/rdgen_organization_preflight.dart';")
+    for first in ('    var params = {\n      "type": type.index,', '    // Iterate through terminal windows'):
+        change(manager, '  }) async {\n'+first, '''  }) async {
+    final organization = await rdgenLaunchOrganization(remoteId);
+    if (!organization.proceed) return MultiWindowCallResult(kInvalidWindowId, null);
+'''+first)
+    change(manager, '    final msg = jsonEncode(params);', '''    organization.addToWindowParams(params);
+    final msg = jsonEncode(params);''', 2)
     for kind in ['remote', 'file_manager', 'view_camera', 'port_forward', 'terminal']:
         page = f'flutter/lib/desktop/pages/{kind}_page.dart'
         text = read(page)
@@ -70,6 +44,8 @@ def apply(root):
         else:
             text = text.replace('      forceRelay: widget.forceRelay,', '      rdgenWorkGroupId: widget.rdgenWorkGroupId,\n      rdgenPreflightDone: widget.rdgenPreflightDone,\n      forceRelay: widget.forceRelay,', 1)
         edits[page] = text
+        if kind == 'remote' and 'final String loginMethod;' in text:
+            change(page, '=> RemoteToolbar(', '=> RemoteToolbar(\n          rdgenLoginMethod: widget.loginMethod,')
         tab = f'flutter/lib/desktop/pages/{kind}_tab_page.dart'
         text = read(tab)
         for args in ['params', 'args']:
@@ -98,17 +74,20 @@ def apply(root):
         final group = call.arguments['group_id'];
         if (peer is! String || peer.isEmpty || group is! int || group <= 0) return null;
         final previous = call.arguments['session_id'];
+        final loginMethod = call.arguments['loginMethod'];
+        if (loginMethod is! String) return null;
         if (previous is! String || previous.isEmpty) return null;
         final session = SessionID(previous);
         if (!bind.willSessionCloseCloseSession(sessionId: session)) return null;
         // Complete removal from RustDesk's peer-keyed session registry before opening.
         // This runs in the main engine and survives disposal of the old remote window.
         await bind.sessionClose(sessionId: session);
-        return await rustDeskWinManager.rdgenNewOrganizationSession(peer, group);
+        return await rustDeskWinManager.rdgenNewOrganizationSession(peer, group, loginMethod);
       } else if (call.method == kWindowConnect) {""")
-    change(manager, '  Future<int> newSessionWindow(', """  Future<int> rdgenNewOrganizationSession(String peer, int group) =>
+    change(manager, '  Future<int> newSessionWindow(', """  Future<int> rdgenNewOrganizationSession(String peer, int group, String loginMethod) =>
     newSessionWindow(WindowType.RemoteDesktop, peer, jsonEncode({
       'type': WindowType.RemoteDesktop.index, 'id': peer,
+      if (loginMethod.isNotEmpty) 'loginMethod': loginMethod,
       'rdgen_work_group_id': group, 'rdgen_preflight_done': true,
     }), _remoteDesktopWindows, false);
 

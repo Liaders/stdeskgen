@@ -20,6 +20,7 @@ class VersionDefaultsTests(SimpleTestCase):
             self.assertEqual(current_number('1.5.1'), 1)
             self.assertEqual(reserve('1.5.1'), '1.5.1.1')
             self.assertLess(revision('1.5.0','1.5.0.999'), revision('1.5.1','1.5.1.1'))
+            self.assertLess(revision('1.5.1', '1.5.1.65535'), revision('1.5.3', '1.5.3.1'))
 
     def test_existing_counters_migrate_and_older_retry_does_not_reset_latest(self):
         with tempfile.TemporaryDirectory() as directory, override_settings(BASE_DIR=Path(directory)):
@@ -34,6 +35,7 @@ class VersionDefaultsTests(SimpleTestCase):
         with tempfile.TemporaryDirectory() as directory, override_settings(BASE_DIR=Path(directory)):
             first = load()
             self.assertEqual(first['appname'], 'StatusDesk')
+            self.assertEqual(first['version'], '1.5.3')
             save({**first, 'serverIP': 'private.example', 'csrfmiddlewaretoken': 'discard'})
             self.assertEqual(load()['serverIP'], 'private.example')
             self.assertNotIn('csrfmiddlewaretoken', json.loads((Path(directory)/'default-config.json').read_text()))

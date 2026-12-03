@@ -1,6 +1,6 @@
 # Desktop session organizations
 
-Implemented on the supported RustDesk 1.5.0/1.5.1 desktop preparation paths:
+Implemented on the supported RustDesk 1.5.0/1.5.1/1.5.3 desktop preparation paths:
 Windows x64, macOS and Linux. Windows x32 is excluded. Android uses the preserved
 v1 adapter and assets in `session_work_groups_legacy.py` / `legacy_*.dart`.
 

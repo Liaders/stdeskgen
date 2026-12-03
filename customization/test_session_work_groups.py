@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import unittest
 
 from session_work_groups import apply
@@ -20,16 +21,31 @@ class SessionWorkGroupTests(unittest.TestCase):
             root = Path(directory)
             data = subprocess.check_output(['git', '-c', f'safe.directory={source.as_posix()}',
                 '-C', str(source), 'archive', os.environ.get('RUSTDESK_TEST_REF', 'HEAD'),
-                'flutter/lib', 'src/lang'])
+                'Cargo.toml', 'flutter/lib', 'src/lang'])
             with tarfile.open(fileobj=io.BytesIO(data)) as archive:
                 archive.extractall(root, filter='data')
             path = root/'flutter/lib/models/model.dart'
             original = path.read_text(encoding='utf-8')
             toolbar = root/'flutter/lib/desktop/widgets/remote_toolbar.dart'
             original_toolbar = toolbar.read_text(encoding='utf-8')
+            common = root/'flutter/lib/common.dart'
+            manager = root/'flutter/lib/utils/multi_window_manager.dart'
+            original_connect = common.read_text(encoding='utf-8').split("  if (id == '') return;\n", 1)[1].split('\n}', 1)[0]
+            original_manager = manager.read_text(encoding='utf-8')
             apply(root)
             text = path.read_text(encoding='utf-8')
             updated_toolbar = toolbar.read_text(encoding='utf-8')
+            self.assertIn(original_connect, common.read_text(encoding='utf-8'))
+            generated_manager = manager.read_text(encoding='utf-8')
+            self.assertEqual(generated_manager.count('await rdgenLaunchOrganization(remoteId)'), 2)
+            self.assertEqual(generated_manager.count('organization.addToWindowParams(params)'), 2)
+            if "params['loginMethod'] = loginMethod;" in original_manager:
+                self.assertEqual(generated_manager.count("params['loginMethod'] = loginMethod;"),
+                                 original_manager.count("params['loginMethod'] = loginMethod;"))
+                remote = (root/'flutter/lib/desktop/pages/remote_page.dart').read_text(encoding='utf-8')
+                self.assertIn('rdgenLoginMethod: widget.loginMethod,', remote)
+                self.assertIn("'loginMethod': widget.rdgenLoginMethod", updated_toolbar)
+                self.assertIn("if (loginMethod.isNotEmpty) 'loginMethod': loginMethod", generated_manager)
             for name in ['_ControlMenu', '_DisplayMenu', '_KeyboardMenu', '_ChatMenu', '_VoiceCallMenu', '_RecordMenu', '_CloseMenu']:
                 start = original_toolbar.index('class '+name+' ')
                 end = original_toolbar.find('\nclass ', start+1)
@@ -43,7 +59,8 @@ class SessionWorkGroupTests(unittest.TestCase):
             self.assertNotIn('mainSetLocalOption', text[text.index('  String? _rdgen'):text.index('  void _queryAuditGuid')])
             apply_titles(root)
             apply_desktop(root, {'slim_ui': True})
-            apply_profile(root, '1.5.1', {'schema_version': 1, 'device_names': True, 'colleagues': True, 'organizations': True})
+            base = tomllib.loads((root/'Cargo.toml').read_text(encoding='utf-8'))['package']['version']
+            apply_profile(root, base, {'schema_version': 1, 'device_names': True, 'colleagues': True, 'organizations': True})
             self.assertIn('preferredGroupId: rdgenPreferredWorkGroupId', text)
             self.assertIn('("Confirm", "Подтвердить")', (root/'src/lang/ru.rs').read_text(encoding='utf-8'))
             self.assertIn('dismissAllExceptTag', text)

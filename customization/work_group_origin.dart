@@ -16,3 +16,9 @@ class RdgenWorkGroupOrigin extends InheritedWidget {
 }
 
 int? get rdgenLaunchingWorkGroup => Zone.current[rdgenWorkGroupZoneKey] as int?;
+
+Future<void> rdgenWithWorkGroupOrigin(BuildContext context, Future<void> Function() launch) {
+  final group = RdgenWorkGroupOrigin.read(context);
+  if (group == null || group == rdgenLaunchingWorkGroup) return launch();
+  return runZoned(launch, zoneValues: {rdgenWorkGroupZoneKey: group});
+}

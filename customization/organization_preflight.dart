@@ -21,11 +21,23 @@ class RdgenOrganizationIntent {
   final bool supported;
   final int? groupId;
   const RdgenOrganizationIntent({this.proceed = true, this.supported = false, this.groupId});
+  void addToWindowParams(Map<String, dynamic> params) {
+    final group = supported ? groupId : rdgenLaunchingWorkGroup;
+    if (group != null) params['rdgen_work_group_id'] = group;
+    if (supported) params['rdgen_preflight_done'] = true;
+  }
   Map<Object, Object?> get zoneValues => {
     rdgenPreflightCheckedKey: true,
     rdgenPreflightDoneKey: supported,
     rdgenWorkGroupZoneKey: supported ? groupId : rdgenLaunchingWorkGroup,
   };
+}
+
+Future<RdgenOrganizationIntent> rdgenLaunchOrganization(String peer) async {
+  if (rdgenPreflightChecked) {
+    return RdgenOrganizationIntent(supported: rdgenPreflightDone, groupId: rdgenLaunchingWorkGroup);
+  }
+  return rdgenOrganizationPreflight(peer);
 }
 
 Future<RdgenOrganizationIntent> rdgenOrganizationPreflight(String id) async {

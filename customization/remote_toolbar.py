@@ -13,6 +13,8 @@ def apply(root):
         source = source.replace(old, new)
 
     source = "import '../../models/rdgen_compact_session_toolbar.dart';\nimport '../../models/rdgen_organization_toolbar.dart';\nimport '../../utils/multi_window_manager.dart';\n"+source
+    change('class RemoteToolbar extends StatefulWidget {', "class RemoteToolbar extends StatefulWidget {\n  final String rdgenLoginMethod;")
+    change('  RemoteToolbar({', "  RemoteToolbar({\n    this.rdgenLoginMethod = '',")
     change('    if (!pin && collapse.isFalse && _isCursorOverImage && _dragging.isFalse) {',
            '''    if (!pin && !widget.ffi.ffiModel.rdgenOrganization.interacting &&
         (!isDesktop ||
@@ -69,7 +71,8 @@ def apply(root):
           throw StateError('Other display windows are still open');
         }
         final result = await rustDeskWinManager.call(WindowType.Main,
-          'rdgen-new-organization-session', {'id': widget.id, 'group_id': group, 'session_id': widget.ffi.sessionId.toString()});
+          'rdgen-new-organization-session', {'id': widget.id, 'group_id': group, 'session_id': widget.ffi.sessionId.toString(),
+            'loginMethod': widget.rdgenLoginMethod});
         if (result.result is! int || result.result < 0) throw StateError('New session window unavailable');
         if (mounted && !widget.ffi.closed) closeConnection(id: widget.id);
       }

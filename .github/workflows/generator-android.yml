@@ -6,7 +6,7 @@ run-name: Local Android build ${{ inputs.request_id }}
       version:
         type: string
         required: true
-        default: 1.5.1
+        default: '1.5.3'
       app_version:
         type: string
         required: true

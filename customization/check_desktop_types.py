@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import os
+import re
 from pathlib import Path
 import subprocess
 
@@ -45,8 +46,9 @@ def main():
     apply_titles(root)
     apply_groups(root)
     apply_desktop(root, profile)
-    apply_profile(root, '1.5.1', profile)
-    apply_version(root, '1.5.1', '1.5.1.999')
+    base = re.search(r'^version = "([^"]+)"', (root/'Cargo.toml').read_text(encoding='utf-8'), re.M)[1]
+    apply_profile(root, base, profile)
+    apply_version(root, base, base+'.999')
     after = errors(root)
     introduced = after - before
     print(f'Original analyzer errors: {sum(before.values())}; patched: {sum(after.values())}; introduced: {sum(introduced.values())}')
