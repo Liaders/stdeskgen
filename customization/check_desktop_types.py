@@ -30,6 +30,7 @@ def errors(root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--platform', choices=['desktop', 'android'], default='desktop')
     args = parser.parse_args()
     root = args.source.resolve()
     subprocess.run(['flutter', 'pub', 'get'], cwd=root/'flutter', check=True, timeout=600)
@@ -42,13 +43,18 @@ def main():
     from apply_version import apply as apply_version
     profile = {'schema_version':1, 'navigation':'text', 'organizations':True,
         'colleagues':True, 'device_names':True, 'resizable_panels':True, 'slim_ui':True}
-    apply_flutter(root)
-    apply_titles(root)
-    apply_groups(root)
-    apply_desktop(root, profile)
     base = re.search(r'^version = "([^"]+)"', (root/'Cargo.toml').read_text(encoding='utf-8'), re.M)[1]
-    apply_profile(root, base, profile)
-    apply_version(root, base, base+'.999')
+    if args.platform == 'android':
+        from prepare_android import prepare_mobile_ui
+        apply_version(root, base, base+'.999')
+        prepare_mobile_ui(root, base, base+'.999', 'StatusDesk')
+    else:
+        apply_flutter(root)
+        apply_titles(root)
+        apply_groups(root)
+        apply_desktop(root, profile)
+        apply_profile(root, base, profile)
+        apply_version(root, base, base+'.999')
     after = errors(root)
     introduced = after - before
     print(f'Original analyzer errors: {sum(before.values())}; patched: {sum(after.values())}; introduced: {sum(introduced.values())}')

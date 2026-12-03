@@ -22,6 +22,20 @@ def android_version_code(base,display):
     return value
 
 
+def prepare_mobile_ui(root, base, display, name):
+    from peer_password_menu import apply as apply_password_menu
+    from session_work_groups import apply as apply_work_groups
+    from session_titles import apply as apply_session_titles
+    from device_menu import apply as apply_device_menu
+    from android_devices import apply as apply_android_devices
+    apply_password_menu(root)
+    apply_work_groups(root)
+    apply_session_titles(root)
+    apply_device_menu(root)
+    apply_ui(root, base, name)
+    apply_android_devices(root, display)
+
+
 def apply(root,inputs,assets):
     base=inputs['VERSION'];display=inputs['STDESK_DISPLAY_VERSION']
     code=android_version_code(base,display)
@@ -82,11 +96,7 @@ def apply(root,inputs,assets):
         path=root/'flutter/pubspec.yaml';source=path.read_text(encoding='utf-8').replace('  android: true','  android: true\n  adaptive_icon_background: "#ffffff"\n  adaptive_icon_foreground: "../res/icon.png"\n  adaptive_icon_foreground_inset: 24',1);path.write_text(source,encoding='utf-8')
     # Avoid advertising upstream desktop releases from our Android package.
     change('src/common.rs','pub async fn do_check_software_update() -> hbb_common::ResultType<()> {','pub async fn do_check_software_update() -> hbb_common::ResultType<()> {\n    return Ok(());')
-    apply_ui(root,base,name)
-    from peer_password_menu import apply as apply_password_menu
-    apply_password_menu(root)
-    from session_work_groups import apply as apply_work_groups
-    apply_work_groups(root, desktop=False)
+    prepare_mobile_ui(root, base, display, name)
     record={'schema':1,'platform':'android','package':package,'version':display,'version_code':code,'base_version':base,
             'configuration_sha256':hashlib.sha256(inputs['custom'].encode()).hexdigest(),
             'icon_sha256':hashlib.sha256((assets/'icon.png').read_bytes()).hexdigest() if (assets/'icon.png').exists() else None,

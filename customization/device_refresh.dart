@@ -6,6 +6,13 @@ import '../utils/multi_window_manager.dart';
 Future<void> Function(String)? rdgenRefreshVisibleDevice;
 
 Future<void> rdgenNotifyDeviceChanged(Uri base, String peer) async {
+  if (isAndroid) {
+    if ((await bind.mainGetApiServer()).replaceFirst(RegExp(r'/$'), '') ==
+        base.toString().replaceFirst(RegExp(r'/$'), '')) {
+      await rdgenRefreshVisibleDevice?.call(peer);
+    }
+    return;
+  }
   if (!isDesktop) return;
   // The main window owns the lists; remote windows have separate Dart engines.
   try {

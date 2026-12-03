@@ -2,7 +2,7 @@
 from pathlib import Path
 
 
-def add_group_refresh(root, edits, replace):
+def add_group_refresh(root, edits, replace, android=False):
     model = 'flutter/lib/models/group_model.dart'
     replace(model, "import 'dart:convert';", """import 'dart:convert';
 import 'dart:async';
@@ -165,6 +165,11 @@ import 'rdgen_device_refresh.dart';""")
     text = text.replace('groupModel.pull(force: hint == null)',
         'groupModel.pull(force: hint == null, rdgenCatalog: hint == null)')
     edits[page] = text
+    if android:
+        edits[path] = edits[path].replace('isDesktop', '(isDesktop || isAndroid)')
+        user = root/'flutter/lib/models/user_model.dart'
+        edits[user] = edits[user].replace('if (isDesktop) unawaited(gFFI.groupModel.loadCache())',
+            'if (isDesktop || isAndroid) unawaited(gFFI.groupModel.loadCache())')
     for name in ['group_refresh', 'device_refresh', 'organization_data',
                  'organization_catalog', 'session_work_groups']:
         edits[root/f'flutter/lib/models/rdgen_{name}.dart'] = Path(__file__).with_name(name+'.dart').read_text(encoding='utf-8')

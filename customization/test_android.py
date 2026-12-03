@@ -1,10 +1,12 @@
 import base64
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tarfile
 import unittest
 
 from prepare_android import apply, android_version_code
@@ -29,22 +31,22 @@ class AndroidSourceTests(unittest.TestCase):
         import re
         inputs['VERSION']=re.search(rb'^version = "([^"]+)"',cargo,re.M)[1].decode()
         inputs['STDESK_DISPLAY_VERSION']=inputs['VERSION']+'.3'
-        names=['src/lang/ru.rs','flutter/lib/models/model.dart','src/client.rs','src/client/io_loop.rs','src/ui/common.tis','src/ui_session_interface.rs','src/hbbs_http/sync.rs','src/ui_interface.rs','src/platform/windows.rs','build.py','flutter/pubspec.yaml','flutter/windows/runner/Runner.rc','build.rs','libs/portable/build.rs','Cargo.toml','libs/hbb_common/src/config.rs','src/common.rs','flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt','flutter/lib/models/native_model.dart','flutter/android/app/build.gradle','flutter/android/gradle.properties','flutter/android/app/src/main/AndroidManifest.xml','flutter/android/app/src/main/res/values/ic_launcher_background.xml']
-        names+=['flutter/lib/common/widgets/peer_card.dart','flutter/lib/mobile/pages/connection_page.dart','flutter/lib/mobile/pages/home_page.dart','flutter/lib/common.dart','flutter/lib/mobile/pages/settings_page.dart','flutter/lib/common/widgets/my_group.dart',
-                'flutter/lib/models/peer_tab_model.dart','flutter/lib/common/widgets/peer_tab_page.dart','src/lang/ru.rs',
-                'flutter/android/app/src/main/res/values/strings.xml',
-                'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/BootReceiver.kt',
-                'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/FloatingWindowService.kt']
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
-            for name in names:
-                path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(self.original(name))
+            repo = Path(__file__).resolve().parents[2]/'rustdesk'
+            archive = subprocess.check_output(['git', '-c', f'safe.directory={repo.as_posix()}',
+                '-C', str(repo), 'archive', ref, 'flutter', 'src', 'libs/portable', 'Cargo.toml', 'build.rs', 'build.py'])
+            with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+                files.extractall(root, filter='data')
+            config = 'libs/hbb_common/src/config.rs'
+            (root/config).parent.mkdir(parents=True, exist_ok=True)
+            (root/config).write_bytes(self.original(config))
             assets=root/'input';assets.mkdir();png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+afo0AAAAASUVORK5CYII=')
             for name in ('icon.png','logo.png'):(assets/name).write_bytes(png)
             (assets/'logo_light.png').write_bytes(png+b'light')
             (assets/'logo_dark.png').write_bytes(png+b'dark')
             metadata=apply(root,inputs,assets)
-            self.assertEqual((root/'Cargo.toml').read_bytes(),cargo)
+            self.assertEqual((root/'Cargo.toml').read_text(encoding='utf-8'),cargo.decode('utf-8'))
             self.assertEqual(metadata['package'],'ru.status16.statusdesk')
             self.assertFalse((root/'flutter/android/app/src/main/res/values/ic_launcher_background.xml').exists())
             self.assertIn(inputs['custom'],(root/'flutter/lib/models/native_model.dart').read_text(encoding='utf-8'))
@@ -63,11 +65,26 @@ class AndroidSourceTests(unittest.TestCase):
             self.assertIn('https://status16.ru/',settings)
             model=(root/'flutter/lib/models/peer_tab_model.dart').read_text(encoding='utf-8')
             self.assertIn("'Accessible devices',\n    'Colleagues',",model)
-            self.assertIn('maxTabCount = 6;',model)
+            self.assertIn('maxTabCount = 8;',model)
             self.assertIn('IconFont.deviceGroupFill,\n    Icons.people,',model)
             page=(root/'flutter/lib/common/widgets/peer_tab_page.dart').read_text(encoding='utf-8')
             self.assertIn('_TabEntry(RdgenColleagues(',page)
-            self.assertEqual((root/'flutter/lib/mobile/pages/home_page.dart').read_bytes(),self.original('flutter/lib/mobile/pages/home_page.dart'))
+            self.assertIn('_TabEntry(RdgenOrganizations(',page)
+            self.assertIn('_TabEntry(RdgenNewDevices(',page)
+            self.assertIn('android:scheme="statusdesk"', (root/'flutter/android/app/src/main/AndroidManifest.xml').read_text())
+            card = (root/'flutter/lib/common/widgets/peer_card.dart').read_text(encoding='utf-8')
+            self.assertIn('tab != PeerTabIndex.ab', card)
+            self.assertIn('await gFFI.abModel.changeAlias(id: id, alias: newName)', card)
+            self.assertNotIn('rdgen_ab_local_alias', card)
+            self.assertIn('if (!intent.proceed) return;', common)
+            self.assertEqual(common.count('rdgenGroup: intent.groupId, rdgenChecked: intent.supported'), 4)
+            remote = (root/'flutter/lib/mobile/pages/remote_page.dart').read_text(encoding='utf-8')
+            self.assertIn('rdgenStartMobileOrganization(widget.rdgenGroup, widget.rdgenChecked)', remote)
+            self.assertGreater(remote.index('await _rdgenReconnect?.call()'), remote.index('await gFFI.close();'))
+            if inputs['VERSION'] == '1.5.3':
+                self.assertIn('loginMethod: method', remote)
+            self.assertIn('rdgenCheckAndroidUpdate(context)', settings)
+            self.assertEqual((root/'flutter/lib/mobile/pages/home_page.dart').read_text(encoding='utf-8'),self.original('flutter/lib/mobile/pages/home_page.dart').decode('utf-8'))
             self.assertFalse((root/'flutter/lib/mobile/pages/rdgen_colleagues_page.dart').exists())
             self.assertIn('backgroundColor: isAndroid ? MyTheme.accent : null',common)
             self.assertIn('foregroundColor: isAndroid ? Colors.white : null',common)

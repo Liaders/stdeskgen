@@ -30,6 +30,10 @@ jobs:
     needs: bridge
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [desktop, android]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,8 +52,8 @@ jobs:
           flutter-version: '3.24.5'
           channel: stable
           cache: true
-      - name: Compare complete desktop analyzer diagnostics
-        run: python generator/customization/check_desktop_types.py --source rustdesk
+      - name: Compare client analyzer diagnostics
+        run: python generator/customization/check_desktop_types.py --source rustdesk --platform ${{ matrix.platform }}
       - name: Exercise upstream approval menus and links after customization
         if: inputs.version == '1.5.3'
         working-directory: rustdesk/flutter

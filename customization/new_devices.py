@@ -121,7 +121,7 @@ def add_new_devices(root, edits, replace):
     edits[path] = text
     edits[root/'flutter/lib/common/widgets/rdgen_new_devices.dart'] = Path(__file__).with_name('new_devices.dart').read_text(encoding='utf-8')
     edits[root/'flutter/lib/common/widgets/rdgen_new_device_row_metadata.dart'] = Path(__file__).with_name('new_device_row_metadata.dart').read_text(encoding='utf-8')
-    translations = {'New devices': 'Новые', 'Just now': 'Только что', 'Minutes ago': 'минут назад', 'Hours ago': 'часов назад', 'No organization': 'Без организации', 'Several organizations': 'Несколько организаций', 'Local device alias': 'Локальный псевдоним'}
+    translations = {'New devices': 'Новые', 'Just now': 'Только что', 'Minutes ago': 'минут назад', 'Hours ago': 'часов назад', 'No organization': 'Без организации', 'Several organizations': 'Несколько организаций'}
     for path in (root/'src/lang').glob('*.rs'):
         if path.name == 'en.rs': continue
         text = edits.get(path, path.read_text(encoding='utf-8'))

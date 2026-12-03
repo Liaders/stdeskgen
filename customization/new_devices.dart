@@ -5,6 +5,7 @@ import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../models/peer_model.dart';
 import '../../models/peer_tab_model.dart';
+import '../../models/state_model.dart' show stateGlobal;
 import 'peers_view.dart';
 import 'peer_card.dart';
 import 'rdgen_new_device_row_metadata.dart';
@@ -98,6 +99,13 @@ class RdgenDeviceCard extends StatelessWidget {
     // Reserve real layout space for metadata; never paint it over native cards.
     return LayoutBuilder(builder: (context, constraints) {
       final details = RdgenNewDeviceDetails(age: age, ungrouped: ungrouped, organizationName: organization);
+      if (isAndroid && stateGlobal.isPortrait.isTrue) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          card,
+          if (age != null || organization != null || ungrouped)
+            SizedBox(height: 28, child: details),
+        ]);
+      }
       if (list) {
         final name = peer.alias.trim().isEmpty ? (peer.hostname.isEmpty ? peer.id : peer.hostname) : peer.alias;
         final style = Theme.of(context).textTheme.titleSmall;

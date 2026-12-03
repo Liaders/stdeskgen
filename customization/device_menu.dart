@@ -11,9 +11,18 @@ import 'rdgen_organization_editor.dart';
 import 'rdgen_organization_preflight.dart';
 import 'rdgen_work_group_origin.dart';
 
+String rdgenCardName(String id, String hostname, String alias, {required bool addressBook}) {
+  if (addressBook && alias.isNotEmpty) return alias;
+  return rdgenServerDeviceName(id, hostname);
+}
+
 String rdgenServerDeviceName(String id, String hostname) {
   // Observe the existing list so server-edit notifications rebuild every tab.
   final accessible = gFFI.groupModel.peers.where((peer) => peer.id == id).toList();
+  if (isAndroid && accessible.isNotEmpty) {
+    final alias = accessible.first.alias.trim();
+    return alias.isNotEmpty ? alias : hostname.isEmpty ? id : hostname;
+  }
   try {
     final token = bind.mainGetLocalOption(key: 'access_token');
     final data = jsonDecode(bind.mainGetLocalOption(key: 'rdgen-session-title-peers-v1'));

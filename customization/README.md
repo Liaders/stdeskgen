@@ -276,10 +276,11 @@ At list widths below 680 logical pixels, metadata moves below the native card
 and list height reserves 38px. Wider lists keep metadata before the original
 menu, leaving name/ID space. Tiles reserve the same integrated bottom strip.
 
-Address-book-only local aliases use native local options scoped to API server,
-account ID, address book and device. They never change server aliases or sync
-address-book data; clearing the field restores the original visible name. The
-entry follows Rename, and the current local alias is prefilled on editing.
+On the main desktop and Android clients, **Rename** in a writable address book
+uses RustDesk’s native address-book entry. The current book supplies the alias
+for editing, display and search. Clearing it restores the device display name.
+Previous private labels stay in local storage and are not uploaded to shared books.
+Other device tabs use the Console device alias.
 
 Text tabs move up 3px, use a 28px target and rounded hover surface; the active
 underline remains. Device tabs activate on primary-button down and dragging

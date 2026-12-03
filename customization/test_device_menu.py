@@ -31,6 +31,12 @@ class DeviceMenuTests(unittest.TestCase):
             self.assertEqual(result.count("translate('Copy ID')"), 1 if shared else 5)
             self.assertNotIn("'${translate('Connect')} ${peer.id}'", result)
             self.assertIn('_renameAction(BuildContext context, String id)', result)
+            book = result.split('class AddressBookPeerCard extends BasePeerCard {')[1].split('class MyGroupPeerCard')[0]
+            self.assertEqual(book.count('_renameAction(context, peer.id)'), 1)
+            self.assertIn('if (gFFI.abModel.current.canWrite())', book.split('_renameAction(context, peer.id)')[0])
+            self.assertIn("gFFI.abModel.find(id)?.alias ?? ''", book)
+            self.assertIn('tab != PeerTabIndex.ab', result)
+            self.assertIn('if (tab == PeerTabIndex.ab) {\n                  await gFFI.abModel.changeAlias(id: id, alias: newName);\n                }', result)
             if shared:
                 start = original.index('  MenuEntryBase<String> _requestApprovalAction(')
                 end = original.index('  @protected\n  MenuEntryBase<String> _connectAction(', start)
