@@ -282,6 +282,13 @@ for editing, display and search. Clearing it restores the device display name.
 Previous private labels stay in local storage and are not uploaded to shared books.
 Other device tabs use the Console device alias.
 
+The Android constructor also stages the shared Organizations and New devices
+tabs, the account-scoped device cache and the session organization editor.
+In portrait, selecting an organization opens its device list. The session's
+More menu lets an operator change organization or edit an authorized device
+alias. Android's manual update check reads the published download catalog for
+the running ABI and opens the APK in the browser after operator confirmation.
+
 Text tabs move up 3px, use a 28px target and rounded hover surface; the active
 underline remains. Device tabs activate on primary-button down and dragging
 starts only beyond a 10 logical-pixel radial displacement (including diagonal
