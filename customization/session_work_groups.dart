@@ -12,6 +12,12 @@ class WorkGroupReply {
 typedef WorkGroupRequest = Future<WorkGroupReply> Function(
     String method, Uri uri, String token, String? body);
 
+class WorkGroupSwitchError implements Exception {
+  final int code;
+  final Map<String, dynamic>? snapshot;
+  WorkGroupSwitchError(this.code, [this.snapshot]);
+}
+
 class WorkGroupSession {
   final Uri audit;
   final String peerId, connectionId, token;
@@ -20,6 +26,7 @@ class WorkGroupSession {
   final bool Function() authorized;
   final int? preferredGroupId;
   String? _guid;
+  int _readSequence = 0;
   final String _requestScope = List.generate(4, (_) =>
       Random.secure().nextInt(1 << 32).toRadixString(16).padLeft(8, '0')).join();
 
@@ -79,7 +86,10 @@ class WorkGroupSession {
 
   Future<Map<String, dynamic>?> read() async {
     if (_guid == null) throw StateError('Session not resolved');
-    final reply = await _request('GET', _uri);
+    final uri = _uri;
+    final reply = await _request('GET', uri.replace(queryParameters: {
+      ...uri.queryParameters, 'rdgen_read': '${++_readSequence}',
+    }));
     if ([404, 405, 501].contains(reply.code)) return null; // Older servers.
     if (reply.code != 200) throw StateError('Work group read: ${reply.code}');
     final state = jsonDecode(reply.body);
@@ -100,6 +110,43 @@ class WorkGroupSession {
     // Never overwrite a concurrent choice; re-read the server snapshot.
     if (reply.code == 409 || reply.code == 422) return read();
     throw StateError('Work group not saved: ${reply.code}');
+  }
+
+  // (GUID, expected_revision) identifies one transition. A delayed or repeated
+  // request cannot open a second interval, even if the group later changes back.
+  Future<Map<String, dynamic>> switchTo(Map<String, dynamic> before, int id,
+      {bool attachDevice = false}) async {
+    final revision = before['work_group_revision'];
+    if (_guid == null || before['supports_work_group_switch'] != true ||
+        before['permissions']?['can_switch_work_group'] != true ||
+        !['selected', 'automatic'].contains(before['status']) ||
+        revision is! int || revision < 0 || id <= 0) throw WorkGroupSwitchError(403);
+    final uri = _uri.replace(path: '${_uri.path}/switch');
+    bool confirmed(Map<String, dynamic>? state) => state != null &&
+        state['supports_work_group_switch'] == true &&
+        ['selected', 'automatic'].contains(state['status']) &&
+        state['group'] is Map && state['group']['id'] == id && state['group']['name'] is String &&
+        state['work_group_revision'] is int && state['work_group_revision'] > revision;
+    const timeout = Duration(seconds: 15);
+    int code = 0;
+    try {
+      final reply = await _request('POST', uri, jsonEncode({
+        'group_id': id, 'expected_revision': revision,
+        if (attachDevice) 'attach_device_if_needed': true,
+      })).timeout(timeout);
+      code = reply.code;
+      if (code == 200) {
+        final data = jsonDecode(reply.body);
+        if (data is Map<String, dynamic> && confirmed(data)) return data;
+      }
+    } catch (_) { _check(); }
+    if ([401, 403, 404, 405, 429, 501].contains(code)) throw WorkGroupSwitchError(code);
+    // Transport loss can happen after commit. Reconcile only the exact GUID.
+    // A definitive conflict/rejection is surfaced with the new snapshot.
+    Map<String, dynamic>? fresh;
+    try { fresh = await read().timeout(timeout); } catch (_) { _check(); }
+    if (code != 409 && code != 422 && confirmed(fresh)) return fresh!;
+    throw WorkGroupSwitchError(code, fresh);
   }
 
   static List<Map<String, dynamic>> choices(Map<String, dynamic> state) {

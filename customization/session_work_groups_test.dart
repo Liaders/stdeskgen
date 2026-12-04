@@ -66,6 +66,7 @@ Future<void> main() async {
       WorkGroupReply(uri.path.endsWith('/active') ? 200 : 404, '"guid"'));
   check(await old.resolve());
   check(await old.read() == null);
+  await testLiveSwitch();
   final catalog = await loadWorkOrganizations(Uri.parse('https://console.test/prefix'), 'operator',
       (_, uri, token, body) async {
     check(uri.path == '/prefix/api/statusdesk/organizations');
@@ -96,4 +97,47 @@ Future<void> main() async {
     on StateError { /* No fake saved state. */ }
   }
   print('Exact session IDs, delayed audits, cancellation, conflicts, authorization and unsupported servers: OK');
+}
+
+Future<void> testLiveSwitch() async {
+  int revision = 0, group = 7, posts = 0, gets = 0;
+  var loseReply = false, denied = false;
+  Map<String, dynamic> state() => {
+    'api_version': 2, 'status': 'selected', 'group': {'id': group, 'name': 'Group $group'},
+    'supports_work_group_switch': true, 'work_group_revision': revision,
+    'permissions': {'can_switch_work_group': true}
+  };
+  final s = WorkGroupSession(Uri.parse('https://console.test/api/audit/conn/active'),
+      '35', '12345678901234567890', 0, 'token', (method, uri, token, body) async {
+    if (uri.path.endsWith('/active')) return WorkGroupReply(200, '"exact-guid"');
+    if (method == 'GET') {
+      check(uri.path.endsWith('/sessions/exact-guid/work-group'));
+      gets++;
+      return WorkGroupReply(200, jsonEncode(state()));
+    }
+    check(method == 'POST' && uri.path.endsWith('/sessions/exact-guid/work-group/switch'));
+    posts++;
+    if (denied) return WorkGroupReply(403, '{}');
+    final payload = jsonDecode(body!);
+    if (payload['expected_revision'] != revision) return WorkGroupReply(409, '{}');
+    if (posts == 1) check(payload['attach_device_if_needed'] == true);
+    group = payload['group_id'] as int;
+    revision++;
+    if (loseReply) throw StateError('response lost after commit');
+    return WorkGroupReply(200, jsonEncode(state()));
+  }, () => true);
+  check(await s.resolve());
+  final initial = (await s.read())!;
+  try { await s.switchTo({...initial}..remove('supports_work_group_switch'), 8); throw Exception('Old server'); }
+  on WorkGroupSwitchError { check(posts == 0); }
+  final b = await s.switchTo(initial, 8, attachDevice: true);
+  check(b['group']['id'] == 8 && revision == 1);
+  loseReply = true;
+  final a = await s.switchTo(b, 7);
+  check(a['group']['id'] == 7 && revision == 2 && gets == 2);
+  try { await s.switchTo(initial, 8); throw Exception('Stale revision after A-B-A'); }
+  on WorkGroupSwitchError catch (e) { check(e.code == 409 && e.snapshot?['work_group_revision'] == 2); }
+  denied = true;
+  try { await s.switchTo(a, 8); throw Exception('Forbidden'); }
+  on WorkGroupSwitchError catch (e) { check(e.code == 403 && gets == 3 && revision == 2); }
 }

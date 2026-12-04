@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import '../common.dart';
 import 'rdgen_organization_api.dart';
 import 'rdgen_organization_choices.dart';
+import 'rdgen_session_work_groups.dart' show WorkGroupSwitchError;
 
 enum RdgenOrganizationDecision { saved, skip, cancel }
 
 String rdgenOrganizationError(Object error) {
+  if (error is WorkGroupSwitchError) return translate('Could not confirm the session organization. Check the current organization before retrying.');
   if (error is RdgenOrganizationApiError) {
     if (error.status == 401 || error.status == 403) return translate('Organization operation is not permitted');
     if (error.status == 429) return translate('Please wait before retrying this organization operation');
@@ -22,7 +24,8 @@ Future<RdgenOrganizationDecision> rdgenEditOrganization({
   bool Function()? assignmentConfirmed,
   Future<void> Function()? loadAlias,
   bool preflight = false,
-  int? origin, int? currentGroup, bool closing = false, bool additional = false, bool reconnecting = false,
+  int? origin, int? Function()? currentGroup, bool closing = false, bool additional = false,
+  bool reconnecting = false, bool switching = false, bool Function()? allowSwitch,
 }) async {
   final byId = {for (final group in [...api.cachedChoices(), ...boundChoices]) group['id'] as int: group};
   var bound = List<Map<String, dynamic>>.of(boundChoices);
@@ -107,8 +110,12 @@ Future<RdgenOrganizationDecision> rdgenEditOrganization({
         final selectedName = byId[selectedId]?['name'] as String? ?? '$selectedId';
         confirming = true;
         final needsAttachment = !bound.any((g) => g['id'] == selectedId);
-        final willReconnect = reconnecting && selectedId != currentGroup;
-        final confirmed = (!needsAttachment && !willReconnect) || await rdgenConfirmOrganization(manager, selectedName, reconnecting: willReconnect, attaching: needsAttachment);
+        final changing = selectedId != currentGroup?.call();
+        final willReconnect = reconnecting && changing;
+        final willSwitch = switching && changing;
+        final confirmed = (!needsAttachment && !willReconnect && !willSwitch) ||
+            await rdgenConfirmOrganization(manager, selectedName, reconnecting: willReconnect,
+                switching: willSwitch, attaching: needsAttachment);
         confirming = false;
         if (!confirmed || disposed || !context.mounted) return;
         setState(() { busy = true; mutating = true; error = null; });
@@ -178,21 +185,24 @@ Future<RdgenOrganizationDecision> rdgenEditOrganization({
               authorizationFailed || !api.version2 || api.permissions['can_attach'] != true ||
               bound.any((g) => g['id'] == selected) ? null : saveBinding,
             child: Text(translate('Save'))),
-          ElevatedButton(onPressed: busy || !bindingsLoaded || mutating || selected == null || authorizationFailed ||
+          ElevatedButton(onPressed: busy || !bindingsLoaded || mutating || confirming || selected == null || authorizationFailed ||
+              (switching && (allowSwitch?.call() != true || selected == currentGroup?.call())) ||
               (!bound.any((g) => g['id'] == selected) && (catalogLoading || error != null || !api.version2 || api.permissions['can_attach'] != true)) ? null : submit,
-            child: Text(translate(closing ? 'Save and end session' : 'Connect'))),
+            child: Text(translate(closing ? 'Save and end session' : switching ? 'Switch organization' : reconnecting ? 'Reconnect' : 'Connect'))),
         ], onCancel: mutating ? null : () => finish(RdgenOrganizationDecision.cancel));
     });
     return result ?? RdgenOrganizationDecision.cancel;
   } finally { disposed = true; }
 }
 
-Future<bool> rdgenConfirmOrganization(OverlayDialogManager manager, String name, {bool reconnecting = false, bool attaching = false}) async =>
+Future<bool> rdgenConfirmOrganization(OverlayDialogManager manager, String name, {bool reconnecting = false, bool switching = false, bool attaching = false}) async =>
   await manager.show<bool>((setState, close, context) => CustomAlertDialog(
-    title: Text(translate(reconnecting ? 'Reconnect to this device for another organization?' : 'Assign this organization to the device?')),
-    content: Text('${translate('Selected organization')}: $name\n\n${translate(reconnecting && attaching ? 'The organization will be assigned to the device. The current session will end and a new session will begin.' : reconnecting ? 'The current session will end. A new session will be attributed to this organization.' : 'The current session will be attributed to this organization.')}'),
+    title: Text(translate(switching ? 'Switch organization' : reconnecting ? 'Reconnect to this device for another organization?' : 'Assign this organization to the device?')),
+    content: Text('${translate('Selected organization')}: $name\n\n${translate(switching
+      ? (attaching ? 'The organization will be assigned to the device. Further session time will count towards it.' : 'Further session time will count towards this organization. The connection stays open.')
+      : reconnecting && attaching ? 'The organization will be assigned to the device. The current session will end and a new session will begin.' : reconnecting ? 'The current session will end. A new session will be attributed to this organization.' : 'The current session will be attributed to this organization.')}'),
     actions: [TextButton(onPressed: () => close(false), child: Text(translate('Cancel'))),
-      ElevatedButton(onPressed: () => close(true), child: Text(translate(reconnecting ? 'Reconnect' : 'Assign organization')))],
+      ElevatedButton(onPressed: () => close(true), child: Text(translate(switching ? 'Switch organization' : reconnecting ? 'Reconnect' : 'Assign organization')))],
     onCancel: () => close(false))) ?? false;
 
 Future<void> rdgenEditDeviceAlias(OverlayDialogManager manager, RdgenOrganizationApi api) async {

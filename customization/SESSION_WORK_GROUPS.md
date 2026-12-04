@@ -33,9 +33,14 @@ attachment rejection permits selecting a corrected candidate.
 
 For an unconfirmed session, attachment and first assignment use the server's
 atomic `attach_device_if_needed` operation only when v2 and the required
-permission are confirmed. Confirmed assignments cannot change. Adding another
-organization uses the device attachment API without altering the session.
-Successful assignment is reread before displaying its recorded name.
+permission are confirmed. The existing first-assignment PUT retains its
+whole-session semantics. Device attachment alone only changes the bindings.
+
+On servers advertising `supports_work_group_switch` for the exact GUID, the
+desktop and Android clients can switch an active confirmed session in place.
+The switch uses the current revision, explicit permission and server-confirmed
+group name. Older servers retain the reconnect flow. The rollout, wire format
+and report acceptance cases are in [the server manifest](SESSION_WORK_GROUP_SWITCH_SERVER_RU.md).
 
 ## Toolbar and closing
 

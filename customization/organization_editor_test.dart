@@ -9,6 +9,42 @@ import '../lib/models/rdgen_organization_api.dart';
 import '../lib/models/rdgen_organization_editor.dart';
 
 void main() {
+  testWidgets('A live switch updates the toolbar only on confirmation and never reconnects', (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) { context = c; return const Scaffold(); })));
+    final controller = RdgenSessionOrganization();
+    final manager = OverlayDialogManager(context);
+    final reply = Completer<WorkGroupReply>();
+    final groups = [{'id':7,'name':'A'}, {'id':8,'name':'B'}];
+    Map<String,dynamic> state(int index) => {
+      'api_version':2, 'status':'selected', 'group':groups[index], 'bindings':groups,
+      'supports_work_group_switch':true, 'work_group_revision':index,
+      'permissions':{'can_switch_work_group':true}
+    };
+    var posts = 0, restarts = 0;
+    final session = WorkGroupSession(Uri.parse('https://console.test/api/audit/conn/active'),
+      '123', '9000', 0, 'token', (method, uri, token, body) async {
+        if (uri.path.endsWith('/active')) return WorkGroupReply(200, '"exact-guid"');
+        if (uri.path.endsWith('/alias')) return WorkGroupReply(404, '{}');
+        if (method == 'GET') return WorkGroupReply(200, jsonEncode(state(0)));
+        expect(uri.path, '/api/statusdesk/sessions/exact-guid/work-group/switch');
+        posts++;
+        return reply.future;
+      }, () => true);
+    await controller.attach(session, manager, () => true);
+    final change = controller.switchOrganization(manager, () => true, 8, (_) async { restarts++; });
+    await tester.pumpAndSettle();
+    expect(posts, 0);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Switch organization'));
+    await tester.pumpAndSettle();
+    expect(posts, 1);
+    expect(controller.name, 'A');
+    reply.complete(WorkGroupReply(200, jsonEncode(state(1))));
+    await tester.pumpAndSettle();
+    await change;
+    expect(controller.name, 'B');
+    expect(restarts, 0);
+  });
   testWidgets('Save binds a device without selecting the session or closing the picker', (tester) async {
     late BuildContext context;
     await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) { context = c; return const Scaffold(); })));
@@ -135,9 +171,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byWidgetPredicate((w) => w is Text && w.data == 'B'));
     await tester.pump();
-    await tester.tap(find.text('Connect'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Reconnect'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Reconnect').last);
     await tester.pumpAndSettle();
     await adding;
     expect(reopened, [8]);
