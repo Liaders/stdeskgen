@@ -17,5 +17,7 @@ def apply(root, profile=None):
     from device_menu import apply as apply_device_menu
     apply_device_menu(root)
     if (root/'src/platform/mod.rs').exists():
+        from daily_password import apply as apply_daily_password
+        apply_daily_password(root)
         from headless_cursor import apply as apply_headless_cursor
         apply_headless_cursor(root)

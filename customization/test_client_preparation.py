@@ -36,6 +36,7 @@ class ProductionSourceTests(unittest.TestCase):
                            env=env, cwd=root, check=True)
             subprocess.run([sys.executable, str(tools / 'apply_version.py'), '--source', '.',
                             '--base-version', base, '--display-version', base + '.1'], cwd=root, check=True)
+            self.check_daily_password(root, tools)
             if base != '1.5.3':
                 return
             # The upstream patch finishes with git diff; the fixture is an archive.
@@ -46,3 +47,35 @@ class ProductionSourceTests(unittest.TestCase):
             common = (root / 'flutter/lib/common.dart').read_text(encoding='utf-8')
             self.assertIn('dialogTheme: DialogThemeData(', common)
             self.assertIn('return rdgenWithWorkGroupOrigin(context, () async {', common)
+
+    def check_daily_password(self, root, tools):
+        source = (root / 'src/server/connection.rs').read_text(encoding='utf-8')
+        auth = source.index('        if crate::rdgen_daily_password::enabled()')
+        counter = source.index('    fn check_update_temporary_password(')
+        harness = (tools / 'daily_password_test.rs').read_text(encoding='utf-8')
+        auth_end = source.index('        // Releases the budget', auth)
+        counter_end = source.index('    fn validate_password(', counter)
+        harness = harness.replace('// GENERATED_AUTHORIZATION', source[auth:auth_end])
+        harness = harness.replace('// GENERATED_FAILURE_COUNTER', source[counter:counter_end])
+        self.assertIn('self.check_update_temporary_password(true)', harness)
+        self.assertIn('if state.failures < MAX_CONSECUTIVE_FAILURES', harness)
+        if not shutil.which('cargo') and not os.environ.get('CI'):
+            return
+        crate = root / 'password-check'
+        crate.mkdir()
+        shutil.copyfile(root / 'src/rdgen_daily_password.rs', crate / 'policy.rs')
+        (crate / 'lib.rs').write_text(harness, encoding='utf-8')
+        (crate / 'Cargo.toml').write_text('''[package]
+name = "daily-password-check"
+version = "0.1.0"
+edition = "2021"
+[workspace]
+[lib]
+path = "lib.rs"
+[dependencies]
+chrono = "0.4"
+tokio = { version = "1", features = ["time"] }
+lazy_static = "1"
+log = "0.4"
+''', encoding='utf-8')
+        subprocess.run(['cargo', 'test', '--quiet'], cwd=crate, check=True, timeout=180)

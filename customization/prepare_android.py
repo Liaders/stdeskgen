@@ -28,6 +28,8 @@ def prepare_mobile_ui(root, base, display, name):
     from session_titles import apply as apply_session_titles
     from device_menu import apply as apply_device_menu
     from android_devices import apply as apply_android_devices
+    from daily_password import apply as apply_daily_password
+    apply_daily_password(root, android=True)
     apply_password_menu(root)
     apply_work_groups(root)
     apply_session_titles(root)
