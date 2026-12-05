@@ -21,23 +21,24 @@ void main() {
       'supports_work_group_switch':true, 'work_group_revision':index,
       'permissions':{'can_switch_work_group':true}
     };
-    var posts = 0, restarts = 0;
+    final posts = <Uri>[];
+    var restarts = 0;
     final session = WorkGroupSession(Uri.parse('https://console.test/api/audit/conn/active'),
       '123', '9000', 0, 'token', (method, uri, token, body) async {
         if (uri.path.endsWith('/active')) return WorkGroupReply(200, '"exact-guid"');
         if (uri.path.endsWith('/alias')) return WorkGroupReply(404, '{}');
         if (method == 'GET') return WorkGroupReply(200, jsonEncode(state(0)));
-        expect(uri.path, '/api/statusdesk/sessions/exact-guid/work-group/switch');
-        posts++;
+        posts.add(uri);
         return reply.future;
       }, () => true);
     await controller.attach(session, manager, () => true);
     final change = controller.switchOrganization(manager, () => true, 8, (_) async { restarts++; });
     await tester.pumpAndSettle();
-    expect(posts, 0);
+    expect(posts, isEmpty);
     await tester.tap(find.widgetWithText(ElevatedButton, 'Switch organization'));
     await tester.pumpAndSettle();
-    expect(posts, 1);
+    expect(posts.map((u) => u.path), ['/api/statusdesk/sessions/exact-guid/work-group/switch'],
+        reason: controller.error);
     expect(controller.name, 'A');
     reply.complete(WorkGroupReply(200, jsonEncode(state(1))));
     await tester.pumpAndSettle();
