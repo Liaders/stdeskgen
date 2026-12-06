@@ -11,6 +11,52 @@ def apply(root):
             raise ValueError('Incompatible device menu: '+old[:100])
         source = source.replace(old, new)
     source = "import '../../models/rdgen_device_menu.dart';\n" + source
+    change('        onLongPress: () => peerTabModel.select(peer),', '''        behavior: HitTestBehavior.opaque,
+        onSecondaryTapUp: (details) =>
+            _showPeerMenu(peer.id, at: details.globalPosition),
+        onLongPress: () => peerTabModel.select(peer),''')
+    # The native overflow button uses raw pointer events to open immediately.
+    # Let the card alone handle secondary clicks, even over that button.
+    change('  var _menuPos = RelativeRect.fill;', '''  var _menuPos = RelativeRect.fill;
+  int? _morePointer;
+  bool _menuOpen = false;''')
+    change('''      onPointerDown: (e) {
+        final x = e.position.dx;''', '''      onPointerDown: (e) {
+        if (e.buttons != kPrimaryButton) return;
+        _morePointer = e.pointer;
+        final x = e.position.dx;''')
+    change('      onPointerUp: (_) => _showPeerMenu(peer.id),', '''      onPointerUp: (e) {
+        if (_morePointer != e.pointer) return;
+        _morePointer = null;
+        _showPeerMenu(peer.id);
+      },
+      onPointerCancel: (e) {
+        if (_morePointer == e.pointer) _morePointer = null;
+      },''')
+    change('''  void _showPeerMenu(String id) async {
+    await mod_menu.showMenu(
+      context: context,
+      position: _menuPos,
+      items: await super.widget.popupMenuEntryBuilder(context),
+      elevation: 8,
+    );
+  }''', '''  Future<void> _showPeerMenu(String id, {Offset? at}) async {
+    if (_menuOpen) return;
+    _menuOpen = true;
+    try {
+      var position = _menuPos;
+      if (at != null) {
+        final overlay = Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+        position = RelativeRect.fromRect(overlay.globalToLocal(at) & Size.zero, Offset.zero & overlay.size);
+      }
+      final tab = widget.tab;
+      final items = await widget.popupMenuEntryBuilder(context);
+      if (!mounted || widget.peer.id != id || widget.tab != tab || items.isEmpty) return;
+      await mod_menu.showMenu(context: context, position: position, items: items, elevation: 8);
+    } finally {
+      _menuOpen = false;
+    }
+  }''')
     shared_connections = 'Future<List<MenuEntryBase<String>>> _buildConnectionMenuItems(' in source
     title = "peer.alias.isEmpty\n          ? translate('Connect')\n          : '${translate('Connect')} ${peer.id}'"
     change(title if shared_connections else '('+title+')', "translate('Connect')")

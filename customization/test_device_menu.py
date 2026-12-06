@@ -26,6 +26,10 @@ class DeviceMenuTests(unittest.TestCase):
             original = cards.read_text(encoding='utf-8')
             apply(root)
             result = cards.read_text(encoding='utf-8')
+            self.assertIn('_showPeerMenu(peer.id, at: details.globalPosition)', result)
+            self.assertIn('if (e.buttons != kPrimaryButton) return;', result)
+            self.assertIn('if (_morePointer != e.pointer) return;', result)
+            self.assertEqual(result.count('await widget.popupMenuEntryBuilder(context)'), 1)
             shared = '_buildConnectionMenuItems(' in original
             self.assertEqual(result.count("translate('Add organization')"), 1 if shared else 5)
             self.assertEqual(result.count("translate('Copy ID')"), 1 if shared else 5)
