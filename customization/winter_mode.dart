@@ -100,6 +100,13 @@ class RdgenWinterLogo extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
       child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 300, maxHeight: 64),
-          child: Image.asset('assets/rdgen-winter-logo.png',
-              cacheWidth: 600, fit: BoxFit.contain)));
+          child: AspectRatio(aspectRatio: 1187 / 684,
+            child: Stack(fit: StackFit.expand, children: [
+              Align(alignment: Alignment.bottomCenter,
+                child: FractionallySizedBox(widthFactor: 1, heightFactor: 584 / 684,
+                  child: Image.asset('assets/rdgen-winter-logo.png',
+                      cacheWidth: 600, fit: BoxFit.fill))),
+              Positioned.fill(child: Image.asset('assets/rdgen-winter-hat.png',
+                  cacheWidth: 600, fit: BoxFit.fill)),
+            ]))));
 }
