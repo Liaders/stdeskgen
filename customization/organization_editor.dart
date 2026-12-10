@@ -152,6 +152,7 @@ Future<RdgenOrganizationDecision> rdgenEditOrganization({
         if (!confirmed || disposed || !context.mounted) return;
         setState(() { busy = true; mutating = true; error = null; });
         try {
+          if (!aliasLoading && api.canSetAlias && api.alias != alias.text.trim()) await api.saveAlias(alias.text);
           await api.attach(id);
           if (!disposed && context.mounted) setState(() {
             bound = List<Map<String, dynamic>>.of(api.bindings);

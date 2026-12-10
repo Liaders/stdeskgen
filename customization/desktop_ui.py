@@ -12,6 +12,31 @@ def apply(root, profile=None):
         from slim_ui import apply as apply_slim_ui
         apply_slim_ui(root)
     apply_account(root)
+    home = root/'flutter/lib/desktop/pages/desktop_home_page.dart'
+    text = home.read_text(encoding='utf-8')
+    tip = '''          SizedBox(
+            height: 10.0,
+          ),
+          if (!isOutgoingOnly)
+            Text(
+              translate("desk_tip"),
+              overflow: TextOverflow.clip,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),'''
+    if text.count(tip) != 1:
+        raise ValueError('Incompatible desktop description')
+    text = text.replace(tip, '')
+    anchor = '    super.initState();'
+    if text.count(anchor) != 1:
+        raise ValueError('Incompatible desktop startup')
+    text = text.replace(anchor, anchor + '''
+    if (bind.mainGetLocalOption(key: 'rdgen-window-default-v1') != 'Y') {
+      () async {
+        await bind.mainSetLocalOption(key: kOptionOpenNewConnInTabs, value: 'N');
+        await bind.mainSetLocalOption(key: 'rdgen-window-default-v1', value: 'Y');
+      }();
+    }''')
+    home.write_text(text, encoding='utf-8')
     from winter_mode import apply as apply_winter_mode
     apply_winter_mode(root)
     from device_menu import apply as apply_device_menu

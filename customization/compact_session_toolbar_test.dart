@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:typed_data';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -60,6 +61,18 @@ void main() {
     await tester.runAsync(() => preview(key, 'toolbar-collapsed-assigned'));
     await tester.tapAt(const Offset(10, 4));
     expect(remoteClicks, 1);
+    await tester.tapAt(const Offset(200, 4));
+    expect(remoteClicks, 2);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(10, 100));
+    await mouse.moveTo(const Offset(200, 4));
+    await tester.pump(const Duration(milliseconds: 149));
+    expect(expanded, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(expanded, 1);
+    expanded = 0;
+    await mouse.moveTo(const Offset(10, 100));
+    await mouse.removePointer();
     final handle = find.byIcon(Icons.keyboard_arrow_down);
     await tester.drag(handle, const Offset(2000, 0));
     await tester.pumpAndSettle();

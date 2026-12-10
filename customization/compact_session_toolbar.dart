@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../common.dart' show translate, MyTheme;
 
@@ -56,6 +57,21 @@ class RdgenCompactSessionToolbar extends StatefulWidget {
 class _RdgenCompactSessionToolbarState
     extends State<RdgenCompactSessionToolbar> {
   double offset = 0;
+  Timer? hoverTimer;
+  void scheduleExpand() {
+    hoverTimer ??= Timer(const Duration(milliseconds: 150), () {
+      hoverTimer = null;
+      if (mounted && widget.collapsed) widget.onExpand();
+    });
+  }
+  void cancelExpand() { hoverTimer?.cancel(); hoverTimer = null; }
+  @override
+  void dispose() { cancelExpand(); super.dispose(); }
+  @override
+  void didUpdateWidget(RdgenCompactSessionToolbar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.collapsed) cancelExpand();
+  }
   @override
   Widget build(BuildContext context) {
     final inherited = Theme.of(context);
@@ -111,6 +127,8 @@ class _RdgenCompactSessionToolbarState
                             width: 28, height: 28),
                         padding: EdgeInsets.zero),
                   ]));
+          handle = MouseRegion(onEnter: (_) => scheduleExpand(),
+              onExit: (_) => cancelExpand(), child: handle);
           handle = GestureDetector(
               onPanUpdate: (details) {
                 setState(() {
@@ -128,7 +146,14 @@ class _RdgenCompactSessionToolbarState
           return Align(
               alignment: Alignment.topCenter,
               child: widget.collapsed
-                  ? Transform.translate(offset: Offset(dx, 0), child: handle)
+                  ? Transform.translate(offset: Offset(dx, 0), child: Stack(
+                      clipBehavior: Clip.none, alignment: Alignment.topCenter,
+                      children: [
+                        MouseRegion(opaque: false, hitTestBehavior: HitTestBehavior.translucent,
+                          onEnter: (_) => scheduleExpand(), onExit: (_) => cancelExpand(),
+                          child: SizedBox(width: math.min(600.0, constraints.maxWidth), height: 16)),
+                        handle,
+                      ]))
                   : ConstrainedBox(
                       constraints:
                           BoxConstraints(maxWidth: constraints.maxWidth),
