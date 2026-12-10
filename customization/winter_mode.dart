@@ -6,30 +6,36 @@ import 'platform_model.dart' show bind;
 import 'rdgen_winter_scene.dart';
 
 const rdgenWinterModeKey = 'rdgen-winter-mode-v1';
-const _seasonKey = 'rdgen-winter-season-v2';
-String _season(DateTime now) => now.month == 12 ? '${now.year}-winter'
-    : now.month <= 2 ? '${now.year - 1}-winter' : '${now.year}-summer';
-bool _seasonEnabled(DateTime now) => now.month == 12 || now.month <= 2;
+const _seasonKey = 'rdgen-winter-season-v3';
+bool _seasonEnabled(DateTime now) => now.month == 12 || now.month == 1 ||
+    (now.month == 2 && now.day < DateTime(now.year, 3, 0).day);
+String _season(DateTime now) => _seasonEnabled(now)
+    ? '${now.month == 12 ? now.year : now.year - 1}-winter'
+    : '${now.year}-summer';
 bool _initialWinterMode() {
   if (!isDesktop) return false;
   final saved = bind.mainGetLocalOption(key: _seasonKey);
   if (saved.isEmpty) return true;
-  if (saved != _season(DateTime.now())) return _seasonEnabled(DateTime.now());
+  final now = DateTime.now();
+  if (saved != _season(now)) return _seasonEnabled(now);
   return bind.mainGetLocalOption(key: rdgenWinterModeKey) == 'Y';
 }
 final rdgenWinterMode = _initialWinterMode().obs;
 Future<void> _syncWinterSeason() async {
-  final season = _season(DateTime.now());
+  final now = DateTime.now();
+  final season = _season(now);
   final saved = bind.mainGetLocalOption(key: _seasonKey);
   if (saved == season) return;
-  await setRdgenWinterMode(saved.isEmpty ? true : _seasonEnabled(DateTime.now()));
+  await _saveWinterMode(saved.isEmpty || _seasonEnabled(now), season);
 }
 
-Future<void> setRdgenWinterMode(bool enabled) async {
+Future<void> setRdgenWinterMode(bool enabled) => _saveWinterMode(enabled, _season(DateTime.now()));
+
+Future<void> _saveWinterMode(bool enabled, String season) async {
   await bind.mainSetLocalOption(
       key: rdgenWinterModeKey, value: enabled ? 'Y' : 'N');
   rdgenWinterMode.value = enabled;
-  await bind.mainSetLocalOption(key: _seasonKey, value: _season(DateTime.now()));
+  await bind.mainSetLocalOption(key: _seasonKey, value: season);
 }
 
 class RdgenWinterPane extends StatefulWidget {
