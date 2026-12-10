@@ -99,14 +99,19 @@ class RdgenWinterLogo extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
       child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 300, maxHeight: 64),
-          child: AspectRatio(aspectRatio: 1187 / 684,
-            child: Stack(fit: StackFit.expand, children: [
-              Align(alignment: Alignment.bottomCenter,
-                child: FractionallySizedBox(widthFactor: 1, heightFactor: 584 / 684,
+          constraints: const BoxConstraints(maxWidth: 300, maxHeight: 60),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            // Share the ordinary logo's canvas. The winter artwork adds
+            // transparent headroom above it and uses the same bottom edge.
+            child: SizedBox(width: 1187, height: 564,
+              child: Stack(clipBehavior: Clip.none, children: [
+                Positioned(left: 0, right: 0, bottom: 0, height: 584,
                   child: Image.asset('assets/rdgen-winter-logo.png',
-                      cacheWidth: 600, fit: BoxFit.fill))),
-              Positioned.fill(child: Image.asset('assets/rdgen-winter-hat.png',
-                  cacheWidth: 600, fit: BoxFit.fill)),
-            ]))));
+                      cacheWidth: 600, fit: BoxFit.fill)),
+                Positioned(left: 0, right: 0, bottom: 0, height: 684,
+                  child: Image.asset('assets/rdgen-winter-hat.png',
+                      cacheWidth: 600, fit: BoxFit.fill)),
+              ])),
+          )));
 }
