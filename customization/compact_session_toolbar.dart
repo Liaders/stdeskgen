@@ -6,10 +6,13 @@ import 'platform_model.dart' show bind;
 import 'package:flutter/material.dart';
 import '../common.dart' show translate, MyTheme;
 
-final rdgenRevealToolbarOnHover = (bind.mainGetLocalOption(key: 'rdgen-toolbar-hover-v1') != 'N').obs;
+// This preference generation enables hover once for existing installations.
+// Subsequent releases keep this key so explicit user choices survive updates.
+const _toolbarHoverKey = 'rdgen-toolbar-hover-v2';
+final rdgenRevealToolbarOnHover = (bind.mainGetLocalOption(key: _toolbarHoverKey) != 'N').obs;
 void rdgenSetToolbarHover(bool value) {
   rdgenRevealToolbarOnHover.value = value;
-  bind.mainSetLocalOption(key: 'rdgen-toolbar-hover-v1', value: value ? 'Y' : 'N');
+  bind.mainSetLocalOption(key: _toolbarHoverKey, value: value ? 'Y' : 'N');
 }
 
 const rdgenCompactMenuButtonStyle = ButtonStyle(
