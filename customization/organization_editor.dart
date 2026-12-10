@@ -94,6 +94,9 @@ Future<Map<String, dynamic>?> rdgenCreateOrganization(
         content: _RdgenDialogLifetime(controllers: [inn, name, note], child: SizedBox(width: 420, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: inn, enabled: !locked, autofocus: true, keyboardType: TextInputType.number,
             maxLength: 12, onChanged: changeInn, decoration: InputDecoration(labelText: translate('INN *'),
+              helperMaxLines: 2,
+              helperText: looking ? translate('Looking up organization…')
+                  : !rdgenValidInn(inn.text.trim()) ? translate('Enter the INN to look up the name automatically') : null,
               errorText: inn.text.length >= 10 && !rdgenValidInn(inn.text.trim()) ? translate('Invalid INN') : null)),
           if (looking) const LinearProgressIndicator(),
           if (lookupMessage != null) Text(translate(lookupMessage!)),

@@ -118,6 +118,8 @@ def apply(root, desktop=True):
         'INN *': 'ИНН *',
         'Organization *': 'Организация *',
         'Invalid INN': 'Проверьте цифры ИНН',
+        'Looking up organization…': 'Ищем организацию…',
+        'Enter the INN to look up the name automatically': 'Введите ИНН — название найдётся автоматически',
         'Select existing organization': 'Выбрать существующую организацию',
         'No match. Enter the organization name manually.': 'Ничего не найдено. Введите название организации вручную.',
         'Lookup unavailable. Enter the organization name manually.': 'Поиск недоступен. Введите название организации вручную.',

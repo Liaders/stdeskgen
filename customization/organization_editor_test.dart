@@ -29,10 +29,14 @@ void main() {
     final result = rdgenCreateOrganization(OverlayDialogManager(context), api);
     await tester.pumpAndSettle();
     expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton,'Create')).onPressed, isNull);
+    expect(find.text('Enter the INN to look up the name automatically'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, '7707083893');
+    await tester.pump();
+    expect(find.text('Looking up organization…'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 351));
     await tester.pumpAndSettle();
     expect(find.text('Registry name'), findsOneWidget);
+    expect(find.text('Looking up organization…'), findsNothing);
     await tester.enterText(find.byType(TextField).at(1), 'Edited name');
     await tester.pump();
     await tester.tap(find.widgetWithText(OutlinedButton,'Create'));
