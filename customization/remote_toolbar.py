@@ -49,11 +49,11 @@ def apply(root):
     body = body[:-len(anchor)]+'    }));\n  }\n\n'
     source = prefix+body+suffix
     change('        toggles(),', '''        if (isDesktop) Obx(() => CkbMenuButton(
-          value: !widget.state.pin, ffi: widget.ffi,
+          value: rdgenRevealToolbarOnHover.value, ffi: widget.ffi,
           onChanged: (enabled) {
-            if (enabled != null) widget.state.setPin(!enabled);
+            if (enabled != null) rdgenSetToolbarHover(enabled);
           },
-          child: Text(translate('Automatically hide toolbar')))),
+          child: Text(translate('Show hidden toolbar on hover')))),
         toggles(),''')
     change('    final List<Widget> toolbarItems = [];',
         '    final compact = isDesktop;\n    final List<Widget> toolbarItems = [];')

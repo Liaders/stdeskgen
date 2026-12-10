@@ -98,6 +98,8 @@ Future<Map<String, dynamic>?> rdgenCreateOrganization(
               helperText: looking ? translate('Looking up organization…')
                   : !rdgenValidInn(inn.text.trim()) ? translate('Enter the INN to look up the name automatically') : null,
               errorText: inn.text.length >= 10 && !rdgenValidInn(inn.text.trim()) ? translate('Invalid INN') : null)),
+          const SizedBox(height: 16),
+          const SizedBox(height: 16),
           if (looking) const LinearProgressIndicator(),
           if (lookupMessage != null) Text(translate(lookupMessage!)),
           if (existing != null) TextButton(onPressed: () { closed = true; close({...existing!, '_rdgen_existing': true}); },
@@ -306,9 +308,11 @@ Future<RdgenOrganizationDecision> rdgenEditOrganization({
               suffixIcon: IconButton(onPressed: busy || mutating ? null : saveAlias, tooltip: translate('Save device alias'), icon: const Icon(Icons.check)), helperText: translate('For easier navigation. The computer name stays unchanged.'), helperMaxLines: 2)),
           RdgenOrganizationChoices(key: const ValueKey('rdgen-organization-choices'), groups: groups, boundGroups: bound, selected: selected, origin: origin, busy: mutating,
             showCreate: false, onChanged: (value) => setState(() { selected = value; })),
-          if (api.canCreateWithInn && !authorizationFailed) TextButton.icon(
+          if (api.canCreateWithInn && !authorizationFailed) Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 4), child: TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: MyTheme.accent),
             onPressed: busy || catalogLoading || mutating ? null : createOrganization,
-            icon: const Icon(Icons.add), label: Text(translate('Create organization…'))),
+            icon: const Icon(Icons.add), label: Text(translate('Create organization…')))),
           if (busy || catalogLoading || aliasLoading) const LinearProgressIndicator(),
           if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           if (error != null) TextButton(onPressed: busy ? null : load, child: Text(translate('Retry'))),

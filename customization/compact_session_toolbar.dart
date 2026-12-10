@@ -1,7 +1,16 @@
 import 'dart:math' as math;
 import 'dart:async';
+import 'package:get/get.dart';
+import 'platform_model.dart' show bind;
+
 import 'package:flutter/material.dart';
 import '../common.dart' show translate, MyTheme;
+
+final rdgenRevealToolbarOnHover = (bind.mainGetLocalOption(key: 'rdgen-toolbar-hover-v1') != 'N').obs;
+void rdgenSetToolbarHover(bool value) {
+  rdgenRevealToolbarOnHover.value = value;
+  bind.mainSetLocalOption(key: 'rdgen-toolbar-hover-v1', value: value ? 'Y' : 'N');
+}
 
 const rdgenCompactMenuButtonStyle = ButtonStyle(
   textStyle: WidgetStatePropertyAll(TextStyle(fontFamily: 'Roboto', fontSize: 13, height: 1.2, fontWeight: FontWeight.w400)),
@@ -59,9 +68,10 @@ class _RdgenCompactSessionToolbarState
   double offset = 0;
   Timer? hoverTimer;
   void scheduleExpand() {
+    if (!rdgenRevealToolbarOnHover.value) return;
     hoverTimer ??= Timer(const Duration(milliseconds: 150), () {
       hoverTimer = null;
-      if (mounted && widget.collapsed) widget.onExpand();
+      if (mounted && widget.collapsed && rdgenRevealToolbarOnHover.value) widget.onExpand();
     });
   }
   void cancelExpand() { hoverTimer?.cancel(); hoverTimer = null; }
