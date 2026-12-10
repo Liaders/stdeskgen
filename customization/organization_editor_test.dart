@@ -9,6 +9,36 @@ import '../lib/models/rdgen_organization_api.dart';
 import '../lib/models/rdgen_organization_editor.dart';
 
 void main() {
+  testWidgets('Valid INN looks up the name and submits the edited name without attaching', (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) { context = c; return const Scaffold(); })));
+    final api = RdgenOrganizationApi(Uri.parse('https://console.test'), '123', (method, uri, body) async {
+      if (uri.path.endsWith('/organization-create-options')) return WorkGroupReply(200, jsonEncode({
+        'api_version':2,'can_create':true,'fields':{'name':{'max_length':255},'note':{'max_length':500}},
+        'user_groups':[{'id':7,'name':'Operators'}],'default_user_group_ids':[7],
+      }));
+      if (uri.path.endsWith('/organization-inn-lookup')) return WorkGroupReply(200,
+          '{"inn":"7707083893","existing":null,"suggestions":[{"name":"Registry name"}]}');
+      expect(uri.path, '/api/statusdesk/organizations');
+      final fields = jsonDecode(body!);
+      expect(fields['inn'], '7707083893');
+      expect(fields['name'], 'Edited name');
+      expect(fields['user_group_ids'], [7]);
+      return WorkGroupReply(200, '{"organization":{"id":9,"name":"Edited name"}}');
+    })..version2 = true..permissions = {'can_create':true,'can_create_with_inn':true,'can_attach':true};
+    final result = rdgenCreateOrganization(OverlayDialogManager(context), api);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton,'Create')).onPressed, isNull);
+    await tester.enterText(find.byType(TextField).first, '7707083893');
+    await tester.pump(const Duration(milliseconds: 351));
+    await tester.pumpAndSettle();
+    expect(find.text('Registry name'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(1), 'Edited name');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(OutlinedButton,'Create'));
+    await tester.pumpAndSettle();
+    expect((await result)!['_rdgen_assign'], false);
+  });
   testWidgets('A live switch updates the toolbar only on confirmation and never reconnects', (tester) async {
     late BuildContext context;
     await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) { context = c; return const Scaffold(); })));

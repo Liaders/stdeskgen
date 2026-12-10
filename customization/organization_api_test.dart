@@ -7,6 +7,8 @@ import 'rdgen_session_work_groups.dart';
 void check(bool condition) { if (!condition) throw StateError('Organization API contract'); }
 
 Future<void> main() async {
+  check(rdgenValidInn('7707083893') && rdgenValidInn('500100732259'));
+  check(!rdgenValidInn('7707083894') && !rdgenValidInn('500100732258') && !rdgenValidInn(''));
   var creates = 0;
   var attachments = 0;
   final createBodies = <String>[];
@@ -16,7 +18,12 @@ Future<void> main() async {
       check(uri.path.startsWith('/prefix/api/statusdesk/'));
       check(uri.queryParameters['rdgen_request_scope']!.isNotEmpty);
       if (uri.path.endsWith('/organization-options')) return WorkGroupReply(200,
-        '{"api_version":2,"total":1,"data":[{"id":7,"name":"A"}],"bindings":[],"permissions":{"can_attach":true,"can_create":true}}');
+        '{"api_version":2,"total":1,"data":[{"id":7,"name":"A"}],"bindings":[],"permissions":{"can_attach":true,"can_create":true,"can_create_with_inn":true}}');
+      if (uri.path.endsWith('/organization-inn-lookup')) {
+        check(method == 'GET' && uri.queryParameters['device_id'] == '000123');
+        check(uri.queryParameters['inn'] == '7707083893');
+        return WorkGroupReply(200, '{"inn":"7707083893","existing":{"id":7,"name":"A"},"suggestions":[]}');
+      }
       check(method == 'POST');
       if (uri.path.endsWith('/organizations')) {
         createBodies.add(body!);
@@ -34,7 +41,8 @@ Future<void> main() async {
   on RdgenOrganizationApiError catch (e) { check(e.status == 403); }
   check(creates == 0);
   check((await api.search()).single['id'] == 7);
-  const fields = {'name':'A','note':null,'user_group_ids':[3]};
+  check((await api.lookupInn('7707083893'))['existing']['id'] == 7);
+  const fields = {'name':'A','inn':'7707083893','note':null,'user_group_ids':[3]};
   try { await api.create(fields); } on StateError { /* Recover the same operation. */ }
   check(api.pendingCreate != null);
   check((await api.create(fields))['id'] == 7);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../common.dart';
 import 'rdgen_organization_api.dart';
@@ -14,6 +15,117 @@ String rdgenOrganizationError(Object error) {
     if (error.status == 409 || error.status == 422) return translate('Available organizations changed. Please choose again.');
   }
   return translate('Could not save the organization. Please try again.');
+}
+
+Future<Map<String, dynamic>?> rdgenCreateOrganization(
+    OverlayDialogManager manager, RdgenOrganizationApi api, {bool Function()? active}) async {
+  final options = await api.creationOptions();
+  if (active != null && !active()) return null;
+  final fields = options['fields'] as Map;
+  final groups = (options['user_groups'] as List).cast<Map<String, dynamic>>();
+  final pending = api.pendingCreate?.data;
+  final name = TextEditingController(text: pending?['name'] as String? ?? '');
+  final inn = TextEditingController(text: pending?['inn'] as String? ?? '');
+  Timer? debounce;
+  var generation = 0;
+  var looking = false;
+  var denied = false;
+  var editedName = pending != null;
+  List<Map<String, dynamic>> suggestions = [];
+  Map<String, dynamic>? existing;
+  String? lookupMessage;
+  final note = TextEditingController(text: pending?['note'] as String? ?? '');
+  final selected = Set<int>.from((pending?['user_group_ids'] ?? options['default_user_group_ids']) as List);
+  var busy = false;
+  var closed = false;
+  String? error;
+  try {
+    return await manager.show<Map<String, dynamic>>((setState, close, context) {
+      void cancel() { closed = true; close(); }
+      void changeInn(String input) {
+        debounce?.cancel();
+        final ticket = ++generation;
+        final value = input.trim();
+        setState(() {
+          if (!editedName) name.clear();
+          existing = null; suggestions = []; lookupMessage = null; error = null;
+          looking = rdgenValidInn(value);
+        });
+        if (!looking) return;
+        debounce = Timer(const Duration(milliseconds: 350), () async {
+          bool current() => !closed && context.mounted && generation == ticket;
+          try {
+            final result = await api.lookupInn(value);
+            if (!current()) return;
+            final rows = (result['suggestions'] as List).cast<Map<String, dynamic>>();
+            setState(() {
+              existing = result['existing'] as Map<String, dynamic>?;
+              suggestions = rows;
+              if (existing == null && rows.length == 1 && !editedName) name.text = rows.single['name'] as String;
+              if (existing == null && rows.isEmpty) lookupMessage = 'No match. Enter the organization name manually.';
+            });
+          } catch (failure) {
+            if (current()) setState(() {
+              denied = failure is RdgenOrganizationApiError && [401,403].contains(failure.status);
+              lookupMessage = denied ? 'Organization operation is not permitted' : 'Lookup unavailable. Enter the organization name manually.';
+            });
+          } finally { if (current()) setState(() { looking = false; }); }
+        });
+      }
+      final valid = rdgenValidInn(inn.text.trim()) && name.text.trim().isNotEmpty &&
+          !looking && !denied && existing == null;
+      Future<void> submit({bool assign = false}) async {
+        if (busy || !valid) return;
+        setState(() { busy = true; error = null; });
+        try {
+          final ids = selected.toList()..sort();
+          final created = await api.create({'inn': inn.text.trim(), 'name': name.text.trim(),
+            'note': note.text.trim().isEmpty ? null : note.text.trim(), 'user_group_ids': ids});
+          if (!closed && context.mounted) { closed = true; close({...created, '_rdgen_assign': assign}); }
+        } catch (failure) {
+          if (failure is RdgenOrganizationApiError && [401,403,422].contains(failure.status)) api.pendingCreate = null;
+          if (!closed && context.mounted) setState(() { error = rdgenOrganizationError(failure); });
+        } finally {
+          if (!closed && context.mounted) setState(() { busy = false; });
+        }
+      }
+      final locked = busy || api.pendingCreate != null;
+      return CustomAlertDialog(title: Text(translate('Create organization…')),
+        content: _RdgenDialogLifetime(controllers: [inn, name, note], child: SizedBox(width: 420, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: inn, enabled: !locked, autofocus: true, keyboardType: TextInputType.number,
+            maxLength: 12, onChanged: changeInn, decoration: InputDecoration(labelText: translate('INN *'),
+              errorText: inn.text.length >= 10 && !rdgenValidInn(inn.text.trim()) ? translate('Invalid INN') : null)),
+          if (looking) const LinearProgressIndicator(),
+          if (lookupMessage != null) Text(translate(lookupMessage!)),
+          if (existing != null) TextButton(onPressed: () { closed = true; close({...existing!, '_rdgen_existing': true}); },
+            child: Text("${translate('Select existing organization')}: ${existing!['name']}")),
+          if (existing == null && suggestions.length > 1)
+            ...suggestions.map((row) => ListTile(title: Text(row['name'] as String),
+              subtitle: Text([row['kpp'], row['address']].whereType<String>().join(' · ')),
+              onTap: locked ? null : () => setState(() { name.text = row['name'] as String; editedName = false; }))),
+          TextField(controller: name, enabled: !locked, maxLength: fields['name']['max_length'] as int,
+            decoration: InputDecoration(labelText: translate('Organization *')),
+            onChanged: (_) => setState(() { editedName = name.text.isNotEmpty; })),
+          TextField(controller: note, enabled: !locked, maxLength: fields['note']['max_length'] as int,
+            decoration: InputDecoration(labelText: translate('Note'))),
+          Text(translate('Members of the selected user groups get access to the organization’s primary devices')),
+          ...groups.map((g) => CheckboxListTile(title: Text(g['name'] as String),
+            value: selected.contains(g['id']), onChanged: locked ? null : (value) => setState(() {
+              if (value == true) selected.add(g['id'] as int); else selected.remove(g['id']);
+            }))),
+          if (api.pendingCreate != null && !busy)
+            Text(translate('Retry the pending creation to recover its result without duplicates')),
+          if (busy) const LinearProgressIndicator(),
+          if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ])))),
+        actions: [TextButton(onPressed: busy ? null : cancel, child: Text(translate('Cancel'))),
+          OutlinedButton(onPressed: busy || !valid ? null : () => submit(),
+            child: Text(translate(api.pendingCreate == null ? 'Create' : 'Retry'))),
+          ElevatedButton(onPressed: busy || !valid || api.permissions['can_attach'] != true ? null : () => submit(assign: true),
+            child: Text(translate('Create and assign')))],
+        onCancel: busy ? null : cancel);
+    });
+  } finally { closed = true; debounce?.cancel(); }
 }
 
 Future<RdgenOrganizationDecision> rdgenEditOrganization({
@@ -164,6 +276,24 @@ Future<RdgenOrganizationDecision> rdgenEditOrganization({
           if (!disposed && context.mounted) setState(() { busy = false; mutating = false; });
         }
       }
+      Future<void> createOrganization() async {
+        if (busy || mutating || catalogLoading || !api.canCreateWithInn) return;
+        setState(() { mutating = true; error = null; });
+        var assign = false;
+        try {
+          final group = await rdgenCreateOrganization(manager, api, active: () => !disposed && context.mounted);
+          if (group == null || disposed || !context.mounted) return;
+          final id = group['id'] as int;
+          assign = group['_rdgen_assign'] == true;
+          setState(() {
+            byId[id] = group;
+            if (assign || group['_rdgen_existing'] == true) selected = id;
+          });
+        } catch (failure) {
+          if (!disposed && context.mounted) setState(() { error = rdgenOrganizationError(failure); });
+        } finally { if (!disposed && context.mounted) setState(() { mutating = false; }); }
+        if (assign && !disposed && context.mounted) await saveBinding();
+      }
       final groups = byId.values.toList()..sort((a,b) => (a['name'] as String).compareTo(b['name'] as String));
       return CustomAlertDialog(title: Text(translate('Choose organization')),
         content: _RdgenDialogLifetime(controllers: [alias], child: SizedBox(width: 420, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -173,6 +303,9 @@ Future<RdgenOrganizationDecision> rdgenEditOrganization({
               suffixIcon: IconButton(onPressed: busy || mutating ? null : saveAlias, tooltip: translate('Save device alias'), icon: const Icon(Icons.check)), helperText: translate('For easier navigation. The computer name stays unchanged.'), helperMaxLines: 2)),
           RdgenOrganizationChoices(key: const ValueKey('rdgen-organization-choices'), groups: groups, boundGroups: bound, selected: selected, origin: origin, busy: mutating,
             showCreate: false, onChanged: (value) => setState(() { selected = value; })),
+          if (api.canCreateWithInn && !authorizationFailed) TextButton.icon(
+            onPressed: busy || catalogLoading || mutating ? null : createOrganization,
+            icon: const Icon(Icons.add), label: Text(translate('Create organization…'))),
           if (busy || catalogLoading || aliasLoading) const LinearProgressIndicator(),
           if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           if (error != null) TextButton(onPressed: busy ? null : load, child: Text(translate('Retry'))),

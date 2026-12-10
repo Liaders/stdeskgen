@@ -7,6 +7,18 @@ class RdgenOrganizationApiError implements Exception {
   RdgenOrganizationApiError(this.status);
 }
 
+bool rdgenValidInn(String inn) {
+  if (!RegExp(r'^(?:[0-9]{10}|[0-9]{12})$').hasMatch(inn)) return false;
+  final digits = inn.codeUnits.map((n) => n - 48).toList();
+  bool matches(List<int> weights) {
+    var sum = 0;
+    for (var i = 0; i < weights.length; i++) { sum += weights[i] * digits[i]; }
+    return sum % 11 % 10 == digits[weights.length];
+  }
+  return digits.length == 10 ? matches([2,4,10,3,5,9,4,6,8])
+      : matches([7,2,4,10,3,5,9,4,6,8]) && matches([3,7,2,4,10,3,5,9,4,6,8]);
+}
+
 class RdgenOrganizationMutation {
   final String requestId;
   final Map<String, dynamic> data;
@@ -113,15 +125,29 @@ class RdgenOrganizationApi {
     }
   }
 
+  bool get canCreateWithInn => version2 && permissions['can_create'] == true &&
+      permissions['can_create_with_inn'] == true;
+
+  Future<Map<String, dynamic>> lookupInn(String inn) async {
+    if (!canCreateWithInn) throw RdgenOrganizationApiError(403);
+    if (!rdgenValidInn(inn)) throw RdgenOrganizationApiError(422);
+    final result = await _call('GET', uri('organization-inn-lookup', {'device_id': peerId, 'inn': inn}))
+        .timeout(const Duration(seconds: 12));
+    if (result['inn'] != inn || result['suggestions'] is! List) throw const FormatException();
+    return result;
+  }
+
   Future<Map<String, dynamic>> creationOptions() async {
-    if (!version2 || permissions['can_create'] != true) throw RdgenOrganizationApiError(403);
+    if (!canCreateWithInn) throw RdgenOrganizationApiError(403);
     final data = await _call('GET', uri('organization-create-options', {'device_id': peerId}));
     if (data['api_version'] != 2 || data['can_create'] != true) throw RdgenOrganizationApiError(403);
     return data;
   }
 
   Future<Map<String, dynamic>> create(Map<String, dynamic> fields) async {
-    if (!version2 || permissions['can_create'] != true) throw RdgenOrganizationApiError(403);
+    if (!canCreateWithInn) throw RdgenOrganizationApiError(403);
+    if (!rdgenValidInn(fields['inn'] as String? ?? '') ||
+        (fields['name'] as String? ?? '').trim().isEmpty) throw RdgenOrganizationApiError(422);
     pendingCreate ??= RdgenOrganizationMutation({'device_id': peerId, ...fields});
     final data = await _call('POST', uri('organizations'), pendingCreate!.body);
     final rows = WorkGroupSession.choices({'groups': [data['organization']]});

@@ -8,7 +8,7 @@ class RdgenOrganizationChoices extends StatelessWidget {
   final int? selected;
   final int? origin;
   final bool busy;
-  final bool showCreate; // Compatibility only: client creation is disabled.
+  final bool showCreate; // Compatibility only; the parent editor owns creation.
   final ValueChanged<int?> onChanged;
   const RdgenOrganizationChoices({super.key, required this.groups,
     this.boundGroups = const [], required this.selected, this.origin,

@@ -185,8 +185,9 @@ Android and Sciter keep their original refresh paths. Test against RustDesk 1.5.
 session and the closing reminder. Bound organizations precede the search field;
 search suggestions contain only additional candidates. Choosing a bound entry
 does not attach it again. New bindings require confirmation, and changing a
-confirmed session requires a fresh connection. Organization creation is currently
-absent from the client UI. Device aliases can be edited or cleared independently,
+confirmed session uses the server's supported switching flow. Desktop and Android
+offer creation by INN when the server advertises the capability and grants permission
+(see [server contract](ORGANIZATION_INN_SERVER_RU.md)). Device aliases can be edited or cleared independently,
 using the server's current value and permissions.
 
 The preflight opens this dialog before any organization HTTP request. Its
