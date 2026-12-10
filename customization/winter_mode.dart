@@ -1,26 +1,68 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'package:get/get.dart';
 import '../common.dart' show MyTheme, isDesktop, isInHomePage;
 import 'platform_model.dart' show bind;
 import 'rdgen_winter_scene.dart';
 
 const rdgenWinterModeKey = 'rdgen-winter-mode-v1';
-final rdgenWinterMode =
-    (isDesktop && bind.mainGetLocalOption(key: rdgenWinterModeKey) == 'Y').obs;
+const _seasonKey = 'rdgen-winter-season-v2';
+String _season(DateTime now) => now.month == 12 ? '${now.year}-winter'
+    : now.month <= 2 ? '${now.year - 1}-winter' : '${now.year}-summer';
+bool _seasonEnabled(DateTime now) => now.month == 12 || now.month <= 2;
+bool _initialWinterMode() {
+  if (!isDesktop) return false;
+  final saved = bind.mainGetLocalOption(key: _seasonKey);
+  if (saved.isEmpty) return true;
+  if (saved != _season(DateTime.now())) return _seasonEnabled(DateTime.now());
+  return bind.mainGetLocalOption(key: rdgenWinterModeKey) == 'Y';
+}
+final rdgenWinterMode = _initialWinterMode().obs;
+Future<void> _syncWinterSeason() async {
+  final season = _season(DateTime.now());
+  final saved = bind.mainGetLocalOption(key: _seasonKey);
+  if (saved == season) return;
+  await setRdgenWinterMode(saved.isEmpty ? true : _seasonEnabled(DateTime.now()));
+}
 
 Future<void> setRdgenWinterMode(bool enabled) async {
   await bind.mainSetLocalOption(
       key: rdgenWinterModeKey, value: enabled ? 'Y' : 'N');
   rdgenWinterMode.value = enabled;
+  await bind.mainSetLocalOption(key: _seasonKey, value: _season(DateTime.now()));
 }
 
-class RdgenWinterPane extends StatelessWidget {
+class RdgenWinterPane extends StatefulWidget {
   final WidgetBuilder builder;
   const RdgenWinterPane({super.key, required this.builder});
 
   @override
+  State<RdgenWinterPane> createState() => _RdgenWinterPaneState();
+}
+
+class _RdgenWinterPaneState extends State<RdgenWinterPane> with WidgetsBindingObserver {
+  Timer? timer;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _syncWinterSeason();
+    timer = Timer.periodic(const Duration(minutes: 1), (_) => _syncWinterSeason());
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _syncWinterSeason();
+  }
+  @override
+  void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => Obx(() {
-        if (!rdgenWinterMode.value) return builder(context);
+        if (!rdgenWinterMode.value) return widget.builder(context);
         return TickerMode(
             enabled: isInHomePage(),
             child: Theme(
@@ -28,7 +70,7 @@ class RdgenWinterPane extends StatelessWidget {
                     scaffoldBackgroundColor: rdgenWinterBackground,
                     colorScheme: MyTheme.darkTheme.colorScheme
                         .copyWith(background: rdgenWinterBackground)),
-                child: Builder(builder: builder)));
+                child: Builder(builder: widget.builder)));
       });
 }
 
