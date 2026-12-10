@@ -131,6 +131,29 @@ def apply(root, display):
             menuPadding: widget.menuPadding)))));
         return;
       }''')
+    colleagues = 'flutter/lib/common/widgets/rdgen_colleagues.dart'
+    source = read(colleagues)
+    start = source.index('  Widget _buildLandscape() {')
+    end = source.index('  Widget _buildLeftHeader()', start)
+    change(colleagues, source[start:end], '''  Widget _buildUsers() => Column(children: [
+    _buildLeftHeader(), Expanded(child: _buildLeftList()),
+  ]);
+
+''')
+    change(colleagues, '''Obx(() => stateGlobal.isPortrait.isTrue
+                  ? _buildPortrait()
+                  : _buildLandscape())''', '_buildUsers()')
+    source = read(colleagues)
+    start = source.index('      var maxHeight')
+    end = source.index('\n    });', start)
+    change(colleagues, source[start:end], '      return listView(false);')
+    start = source.index('      isSelectedDeviceGroup.value = false;', source.index('  Widget _buildUserItem'))
+    end = source.index('\n    }, child: Obx(', start)
+    change(colleagues, source[start:end], '''      final padding = widget.menuPadding;
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(
+        appBar: AppBar(title: Text(displayName)),
+        body: RdgenColleaguesPeerView(selected: username, search: '', menuPadding: padding),
+      )));''')
     # Group list snapshots include server names even without the desktop profile.
     group = 'flutter/lib/models/group_model.dart'
     change(group, '                final peer = PeerPayload.toPeer(peerPayload);',
@@ -149,6 +172,23 @@ def apply(root, display):
             SettingsTile(leading: const Icon(Icons.system_update),
               title: Text(translate('Check for updates')),
               onPressed: (context) => rdgenCheckAndroidUpdate(context)),''')
+    connection = 'flutter/lib/mobile/pages/connection_page.dart'
+    change(connection, "import 'home_page.dart';", "import 'home_page.dart';\nimport '../widgets/rdgen_mobile_updates.dart';")
+    change(connection, '    _allPeersLoader.init(setState);', '''    rdgenRefreshUpdateBanner();
+    _updateLifecycle = AppLifecycleListener(onResume: rdgenRefreshUpdateBanner);
+    _allPeersLoader.init(setState);''')
+    change(connection, '  void dispose() {', '''  void dispose() {
+    _updateLifecycle.dispose();''')
+    change(connection, '  final AllPeersLoader', '  late final AppLifecycleListener _updateLifecycle;\n  final AllPeersLoader')
+    change(connection, '''if (!bind.isCustomClient() && !isIOS)
+            Obx(() => _buildUpdateUI(stateGlobal.updateUrl.value))''', '''ValueListenableBuilder<String>(valueListenable: rdgenAndroidApk,
+            builder: (_, url, __) => _buildUpdateUI(url))''')
+    source = read(connection)
+    start = source.index("              final url = 'https://rustdesk.com/download';")
+    end = source.index('await launchUrl(Uri.parse(url));', start) + len('await launchUrl(Uri.parse(url));')
+    change(connection, source[start:end], '''              if (!await launchUrl(Uri.parse(updateUrl), mode: LaunchMode.externalApplication)) {
+                showToast(translate('Failed'));
+              }''')
     asset = Path(__file__).with_name('android_update.dart').read_text(encoding='utf-8')
     (root/'flutter/lib/mobile/widgets/rdgen_mobile_updates.dart').write_text(asset.replace(
         'RDGEN_DISPLAY_VERSION', json.dumps(display)), encoding='utf-8')
