@@ -139,6 +139,7 @@ def apply(root, desktop=True):
         'Confirm': 'Подтвердить',
         'Assign organization': 'Назначить организацию',
         'Expand toolbar': 'Раскрыть панель',
+        'Automatically hide toolbar': 'Автоматически скрывать панель',
         'Search organizations': 'Поиск организаций',
         'No organizations available': 'Нет доступных организаций',
         'Create organization…': 'Создать организацию…',

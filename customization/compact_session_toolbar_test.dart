@@ -66,6 +66,9 @@ void main() {
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(10, 100));
     await mouse.moveTo(const Offset(200, 4));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(expanded, 0);
+    await mouse.moveTo(tester.getCenter(find.byIcon(Icons.keyboard_arrow_down)));
     await tester.pump(const Duration(milliseconds: 149));
     expect(expanded, 0);
     await tester.pump(const Duration(milliseconds: 1));

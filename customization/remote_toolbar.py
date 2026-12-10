@@ -48,6 +48,13 @@ def apply(root):
     if not body.endswith(anchor): raise ValueError('Incompatible toolbar build end')
     body = body[:-len(anchor)]+'    }));\n  }\n\n'
     source = prefix+body+suffix
+    change('        toggles(),', '''        if (isDesktop) Obx(() => CkbMenuButton(
+          value: !widget.state.pin, ffi: widget.ffi,
+          onChanged: (enabled) {
+            if (enabled != null) widget.state.setPin(!enabled);
+          },
+          child: Text(translate('Automatically hide toolbar')))),
+        toggles(),''')
     change('    final List<Widget> toolbarItems = [];',
         '    final compact = isDesktop;\n    final List<Widget> toolbarItems = [];')
     if 'mainGetLocalBoolOptionSync(kOptionAllowMonitorSwitchMainToolbar)' in source:

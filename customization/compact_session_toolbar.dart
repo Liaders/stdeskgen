@@ -137,6 +137,7 @@ class _RdgenCompactSessionToolbarState
                 });
               },
               child: Material(
+                  clipBehavior: Clip.antiAlias,
                   color: widget.assigned
                       ? rdgenToolbarSurface(context)
                       : rdgenToolbarAccent(context).withOpacity(.16),
@@ -146,14 +147,7 @@ class _RdgenCompactSessionToolbarState
           return Align(
               alignment: Alignment.topCenter,
               child: widget.collapsed
-                  ? Transform.translate(offset: Offset(dx, 0), child: Stack(
-                      clipBehavior: Clip.none, alignment: Alignment.topCenter,
-                      children: [
-                        MouseRegion(opaque: false, hitTestBehavior: HitTestBehavior.translucent,
-                          onEnter: (_) => scheduleExpand(), onExit: (_) => cancelExpand(),
-                          child: SizedBox(width: math.min(600.0, constraints.maxWidth), height: 16)),
-                        handle,
-                      ]))
+                  ? Transform.translate(offset: Offset(dx, 0), child: handle)
                   : ConstrainedBox(
                       constraints:
                           BoxConstraints(maxWidth: constraints.maxWidth),
