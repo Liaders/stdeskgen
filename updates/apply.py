@@ -59,6 +59,15 @@ def apply(root, config, platform='windows'):
     source = source.replace('&format!("{} --update", p)', '&format!("\\\"{}\\\" --update", p)')
     edits = {root/'src/rdgen_update.rs': module, updater: source,
              common: common_source.replace(stock_check, stock_check + '\n    return Ok(()); // The StatusDesk updater owns this build.', 1)}
+    core = root / 'src/core_main.rs'
+    core_source = core.read_text(encoding='utf-8')
+    success = 'Ok(_) => "Updated successfully!".to_string(),'
+    if core_source.count(success) != 1:
+        raise ValueError('Incompatible Windows update notification')
+    edits[core] = core_source.replace(success, '''Ok(_) => {
+                            log::info!("Updated successfully!");
+                            return None;
+                        }''')
     from manual import stage
     stage(root, edits, platform)
     for path, text in edits.items():

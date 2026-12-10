@@ -23,7 +23,7 @@ spec.loader.exec_module(adapter)
 
 def checkout(root):
     source = Path(__file__).resolve().parents[2] / 'rustdesk'
-    names = ['Cargo.toml', 'src/updater.rs', 'src/common.rs', 'src/ipc.rs',
+    names = ['Cargo.toml', 'src/updater.rs', 'src/common.rs', 'src/ipc.rs', 'src/core_main.rs',
              'src/ui_interface.rs', 'src/flutter_ffi.rs', 'src/ui/index.tis',
              'flutter/lib/desktop/pages/desktop_home_page.dart', 'src/lang']
     data = subprocess.check_output(['git','-c',f'safe.directory={source.as_posix()}',
@@ -118,6 +118,11 @@ class UpdateTests(unittest.TestCase):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary:
                 root=Path(temporary); checkout(root)
                 adapter.apply(root,self.config,platform)
+                core = (root/'src/core_main.rs').read_text(encoding='utf-8')
+                update = core.split('args[0] == "--update"', 1)[1].split('args[0] == "--after-install"', 1)[0]
+                self.assertRegex(update, r'Ok\(_\) => \{\s*log::info!\("Updated successfully!"\);\s*return None;')
+                self.assertIn('"Update failed!".to_string()', update)
+                self.assertIn('Toast::new(Toast::POWERSHELL_APP_ID)', update)
                 generated=(root/'src/rdgen_update.rs').read_text(encoding='utf-8')
                 self.assertIn('if !manually && !config::Config::get_bool_option',generated)
                 self.assertEqual(generated.count('Close active sessions before updating'),2)
