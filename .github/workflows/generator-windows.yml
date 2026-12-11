@@ -448,10 +448,25 @@ jobs:
           version: ${{ env.LLVM_VERSION }}
 
       - name: Install flutter
-        uses: subosito/flutter-action@v2.12.0 #https://github.com/subosito/flutter-action/issues/277
-        with:
-          channel: "stable"
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://storage.googleapis.com/flutter_infra_release/releases'
+          $catalog = Invoke-RestMethod "$base/releases_windows.json"
+          $release = $catalog.releases | Where-Object {
+            $_.channel -eq 'stable' -and $_.archive -eq "stable/windows/flutter_windows_${env:FLUTTER_VERSION}-stable.zip"
+          } | Select-Object -First 1
+          if (!$release.sha256) { throw "Windows x64 SDK missing from Flutter catalog: $env:FLUTTER_VERSION" }
+          $archive = Join-Path $env:RUNNER_TEMP 'flutter-sdk.zip'
+          Invoke-WebRequest "$base/$($release.archive)" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $release.sha256) { throw 'Flutter SDK checksum mismatch' }
+          $root = Join-Path $env:RUNNER_TEMP 'flutter'
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          if (!(Test-Path "$root/bin/flutter.bat" -PathType Leaf)) { throw "Missing $root/bin/flutter.bat" }
+          Remove-Item -LiteralPath $archive
+          "FLUTTER_ROOT=$root" >> $env:GITHUB_ENV
+          "$root/bin" >> $env:GITHUB_PATH
+          "$root/bin/cache/dart-sdk/bin" >> $env:GITHUB_PATH
 
       # https://github.com/flutter/flutter/issues/155685
       - name: Replace engine with rustdesk custom flutter engine
@@ -460,7 +475,7 @@ jobs:
           flutter precache --windows
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
           Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
-          mv -Force windows-x64-release/*  C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+          Move-Item -Force windows-x64-release/* "$env:FLUTTER_ROOT/bin/cache/artifacts/engine/windows-x64-release/"
 
       - name: Patch flutter
         shell: bash
