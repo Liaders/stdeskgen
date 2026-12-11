@@ -1,0 +1,238 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:matcher/expect.dart' as matcher;
+import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../lib/models/rdgen_device_password.dart';
+
+void main() {
+  testWidgets('Double clicking a password key never activates the device card',
+      (tester) async {
+    final model = RdgenDevicePasswords(currentToken: () => 'token');
+    model.accept('token', 'https://console.test', [
+      {
+        'device_passwords': {
+          'version': 1,
+          'can_see_presence': true,
+          'can_reveal': false
+        },
+        'data': [
+          {'id': '123', 'has_saved_password': true}
+        ],
+      }
+    ]);
+    var connections = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: GestureDetector(
+      onDoubleTap: () => connections++,
+      child: RdgenPasswordKey('123', service: model),
+    ))));
+    await tester.tap(find.byIcon(Icons.key));
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tap(find.byIcon(Icons.key));
+    await tester.pumpAndSettle();
+    matcher.expect(connections, 0);
+    matcher.expect(
+        find.text('The current user cannot access saved device passwords'),
+        findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    await tester.pumpAndSettle();
+  });
+  testWidgets(
+      'Account confirmation resumes the original copy and reuses only the in-memory grant',
+      (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+      context = c;
+      return const Scaffold();
+    })));
+    var confirmations = 0;
+    var reads = 0;
+    var writes = 0;
+    final model = RdgenDevicePasswords(
+        currentToken: () => 'token',
+        currentServer: () async => 'https://console.test',
+        clipboardSupported: () => true,
+        writePassword: (secret) async {
+          matcher.expect(secret, ' exact secret ');
+          writes++;
+          return true;
+        },
+        requestOverride: (request) async {
+          if (request.url.path.endsWith('/password-confirmations')) {
+            confirmations++;
+            matcher.expect(jsonDecode(request.body),
+                {'method': 'password', 'password': 'personal-password'});
+            matcher.expect(
+                request.headers.containsKey('X-StatusDesk-Password-Grant'),
+                false);
+            return http.Response(
+                jsonEncode({
+                  'grant': 'test-grant',
+                  'expires_in': 300,
+                  'expires_at': DateTime.now()
+                      .toUtc()
+                      .add(const Duration(minutes: 5))
+                      .toIso8601String()
+                }),
+                200);
+          }
+          reads++;
+          if (request.headers['X-StatusDesk-Password-Grant'] != 'test-grant') {
+            return http.Response(
+                '{"error":{"code":"confirmation_required","methods":["password"]}}',
+                428);
+          }
+          return http.Response('{"password":" exact secret "}', 200);
+        });
+    model.accept('token', 'https://console.test', [
+      {
+        'device_passwords': {
+          'version': 1,
+          'can_see_presence': true,
+          'can_reveal': true
+        },
+        'data': [
+          {'id': '123', 'has_saved_password': true}
+        ],
+      }
+    ]);
+    final copying = model.copy(context, '123');
+    await tester.pumpAndSettle();
+    matcher.expect(find.text('Console account password'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'personal-password');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Confirm'));
+    await tester.pumpAndSettle();
+    await copying;
+    final again = model.copy(context, '123');
+    await tester.pumpAndSettle();
+    await again;
+    matcher.expect(writes, 2);
+    matcher.expect(confirmations, 1);
+    matcher.expect(reads, 3);
+    model.reset();
+    matcher.expect(model.has('123'), false);
+  });
+  testWidgets(
+      'A pending reveal is single flight and a previous account cannot change clipboard',
+      (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+      context = c;
+      return const Scaffold();
+    })));
+    var token = 'first';
+    var requests = 0;
+    var writes = 0;
+    final response = Completer<http.Response>();
+    final model = RdgenDevicePasswords(
+        currentToken: () => token,
+        currentServer: () async => 'https://console.test/prefix',
+        clipboardSupported: () => true,
+        writePassword: (secret) async {
+          writes++;
+          return true;
+        },
+        requestOverride: (request) async {
+          requests++;
+          matcher.expect(request.url.path,
+              '/prefix/api/statusdesk/devices/000123/saved-password/reveal');
+          matcher.expect(request.followRedirects, false);
+          matcher.expect(request.headers['Authorization'], 'Bearer first');
+          matcher.expect(jsonDecode(request.body), {});
+          return response.future;
+        });
+    model.accept(token, 'https://console.test/prefix', [
+      {
+        'device_passwords': {
+          'version': 1,
+          'can_see_presence': true,
+          'can_reveal': true,
+          'can_open_device_page': true
+        },
+        'data': [
+          {
+            'id': '000123',
+            'has_saved_password': true,
+            'device_page_path': '/prefix/devices/42'
+          }
+        ],
+      }
+    ]);
+    matcher.expect(model.page('000123')!.path, '/prefix/devices/42');
+    final copying = model.copy(context, '000123');
+    await tester.pump();
+    await model.copy(context, '000123');
+    matcher.expect(requests, 1);
+    token = 'second';
+    response.complete(http.Response('{"password":"never-copy"}', 200));
+    await tester.pumpAndSettle();
+    await copying;
+    matcher.expect(writes, 0);
+    matcher.expect(model.has('000123'), false);
+  });
+  test('Old Console and unknown capabilities hide every new action', () {
+    final model = RdgenDevicePasswords();
+    model.accept('token', 'https://console.test', [
+      {
+        'data': [
+          {
+            'id': '001',
+            'has_saved_password': true,
+            'device_page_path': '/devices/42'
+          }
+        ]
+      }
+    ]);
+    matcher.expect(model.see, false);
+    matcher.expect(model.open, false);
+    model.accept('token', 'https://console.test', [
+      {
+        'device_passwords': {'version': 2, 'can_see_presence': true},
+        'data': []
+      }
+    ]);
+    matcher.expect(model.see, false);
+  });
+  test('Every page must agree on capabilities; presence must be a boolean', () {
+    final model = RdgenDevicePasswords();
+    final caps = {
+      'version': 1,
+      'can_see_presence': true,
+      'can_reveal': false,
+      'can_open_device_page': true
+    };
+    model.accept('token', 'https://console.test', [
+      {
+        'device_passwords': caps,
+        'data': [
+          {
+            'id': '001',
+            'has_saved_password': true,
+            'device_page_path': '/devices/42'
+          }
+        ]
+      },
+      {
+        'device_passwords': caps,
+        'data': [
+          {
+            'id': '002',
+            'has_saved_password': 'true',
+            'device_page_path': '//evil.test'
+          }
+        ]
+      },
+    ]);
+    matcher.expect(model.see, true);
+    matcher.expect(model.reveal, false);
+    model.accept('token', 'https://console.test', [
+      {'device_passwords': caps, 'data': []},
+      {'data': []}
+    ]);
+    matcher.expect(model.see, false);
+    matcher.expect(model.open, false);
+  });
+}

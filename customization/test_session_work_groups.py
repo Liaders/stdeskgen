@@ -72,6 +72,7 @@ class SessionWorkGroupTests(unittest.TestCase):
             if shutil.which('dart'):
                 files = [path, toolbar, root/'flutter/lib/common/widgets/dialog.dart', root/'flutter/lib/common.dart', root/'flutter/lib/utils/multi_window_manager.dart',
                          *path.parent.glob('rdgen_*.dart')]
+                files.append(root/'flutter/lib/common/widgets/peer_card.dart')
                 files += [p for p in (root/'flutter/lib/desktop/pages').glob('*.dart')
                           if 'rdgenWorkGroupId' in p.read_text(encoding='utf-8')]
                 for file in files:
@@ -96,13 +97,17 @@ class SessionWorkGroupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root/'lib/models').mkdir(parents=True)
+            (root/'lib/common/formatter').mkdir(parents=True)
+            shutil.copyfile(Path(__file__).resolve().parents[2]/'rustdesk/flutter/lib/common/formatter/id_formatter.dart',
+                            root/'lib/common/formatter/id_formatter.dart')
             (root/'test').mkdir()
-            for name in ['session_work_groups', 'session_work_groups_ui', 'work_group_origin', 'organization_choices', 'compact_session_toolbar', 'organization_api', 'organization_store', 'organization_editor', 'session_organization', 'organization_toolbar']:
+            for name in ['session_work_groups', 'session_work_groups_ui', 'work_group_origin', 'organization_choices', 'compact_session_toolbar', 'organization_api', 'organization_store', 'organization_editor', 'session_organization', 'organization_toolbar', 'device_password', 'password_clipboard', 'password_clipboard_stub']:
                 shutil.copyfile(Path(__file__).with_name(name+'.dart'), root/f'lib/models/rdgen_{name}.dart')
             shutil.copyfile(Path(__file__).with_name('session_work_groups_widget_test.dart'), root/'test/picker_test.dart')
             shutil.copyfile(Path(__file__).with_name('compact_session_toolbar_test.dart'), root/'test/toolbar_test.dart')
             shutil.copyfile(Path(__file__).with_name('organization_editor_test.dart'), root/'test/editor_test.dart')
-            (root/'pubspec.yaml').write_text('name: session_work_groups_test\nenvironment:\n  sdk: ">=3.5.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\ndev_dependencies:\n  flutter_test:\n    sdk: flutter\n', encoding='utf-8')
+            shutil.copyfile(Path(__file__).with_name('device_password_test.dart'), root/'test/device_password_test.dart')
+            (root/'pubspec.yaml').write_text('name: session_work_groups_test\nenvironment:\n  sdk: ">=3.5.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\ndev_dependencies:\n  ffi: ^2.1.0\n  url_launcher: ^6.3.0\n  flutter_test:\n    sdk: flutter\n', encoding='utf-8')
             # Exercise the generated upstream rendering classes, not stand placeholders.
             with tempfile.TemporaryDirectory() as upstream_directory:
                 upstream = Path(upstream_directory)
@@ -119,6 +124,7 @@ class SessionWorkGroupTests(unittest.TestCase):
                 '  get: 4.6.6\n  flutter_svg: 2.0.10+1\ndev_dependencies:'), encoding='utf-8')
             (root/'lib/models/platform_model.dart').write_text('''class _Bind {
   String mainGetLocalOption({required String key}) => '';
+  Future<String> mainGetApiServer() async => 'https://console.test';
   Future<void> mainSetLocalOption({required String key, required String value}) async {}
 }
 final bind = _Bind();
@@ -130,6 +136,10 @@ export 'package:flutter/material.dart';
 class MyTheme { static const accent = Color(0xffef7f1a); }
 String translate(String value) => value;
 void showToast(String value) {}
+const isDesktop = true;
+final gFFI = _FFI();
+class _FFI { final groupModel = _Group(); }
+class _Group { Future<void> pull({bool force = false}) async {} }
 typedef CustomAlertDialog = AlertDialog;
 class OverlayDialogManager {
   final BuildContext context;

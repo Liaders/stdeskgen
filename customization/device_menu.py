@@ -99,3 +99,6 @@ def apply(root):
     if text.count(old) != 1: raise ValueError('Incompatible device name search')
     text = text.replace(old, '  if (((isDesktop || isAndroid) ? rdgenCardName(peer.id, peer.hostname, peer.alias, addressBook: peerTabIndex == PeerTabIndex.ab) : peer.alias).toLowerCase().contains(searchText)) {')
     common.write_text("import 'models/rdgen_device_menu.dart';\n" + text, encoding='utf-8')
+
+    from device_password import apply as apply_passwords
+    apply_passwords(root)
