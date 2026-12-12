@@ -547,14 +547,14 @@ class _PasswordKeyPainter extends CustomPainter {
       ..strokeWidth = 1.5
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    canvas.drawCircle(const Offset(4.5, 6), 2.75, paint);
+    canvas.drawCircle(const Offset(4.5, 8), 2.75, paint);
     canvas.drawPath(
         Path()
-          ..moveTo(7.25, 6)
-          ..lineTo(14.25, 6)
-          ..lineTo(14.25, 8.5)
-          ..moveTo(11.25, 6)
-          ..lineTo(11.25, 8),
+          ..moveTo(7.25, 8)
+          ..lineTo(14.25, 8)
+          ..lineTo(14.25, 10.5)
+          ..moveTo(11.25, 8)
+          ..lineTo(11.25, 10),
         paint);
   }
 
