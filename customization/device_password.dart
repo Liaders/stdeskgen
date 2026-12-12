@@ -6,6 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../common.dart';
 import '../common/formatter/id_formatter.dart';
 import 'platform_model.dart';
+import 'rdgen_device_password_policy.dart';
+import 'rdgen_device_refresh.dart';
 import 'rdgen_password_clipboard_stub.dart'
     if (dart.library.io) 'rdgen_password_clipboard.dart';
 
@@ -13,26 +15,38 @@ final rdgenDevicePasswords = RdgenDevicePasswords();
 
 class RdgenDevicePasswords extends ChangeNotifier {
   final http.Client Function() clientFactory;
+  final RdgenPasswordPolicies policies;
   final Future<bool> Function(String) writePassword;
+  final Future<void> Function(BuildContext, String, String) connectPassword;
   final bool Function() clipboardSupported;
   final String Function() currentToken;
   final Future<String> Function() currentServer;
   final Future<http.Response> Function(http.Request)? requestOverride;
   RdgenDevicePasswords(
       {http.Client Function()? clientFactory,
+      RdgenPasswordPolicies? policies,
       Future<bool> Function(String)? writePassword,
+      Future<void> Function(BuildContext, String, String)? connectPassword,
       bool Function()? clipboardSupported,
       String Function()? currentToken,
       Future<String> Function()? currentServer,
       this.requestOverride})
       : clientFactory = clientFactory ?? http.Client.new,
+        policies = policies ?? rdgenPasswordPolicies,
         writePassword = writePassword ?? RdgenPasswordClipboard.copy,
+        connectPassword = connectPassword ??
+            ((context, id, password) async {
+              await connect(context, id,
+                  password: password, isSharedPassword: true);
+            }),
         clipboardSupported =
             clipboardSupported ?? (() => RdgenPasswordClipboard.supported),
         currentToken = currentToken ??
             (() => bind.mainGetLocalOption(key: 'access_token')),
         currentServer = currentServer ?? (() => bind.mainGetApiServer());
   final Map<String, Map<String, dynamic>> _devices = {};
+  final Map<String, ({String id, String password, String token, String server})>
+      _pendingSaves = {};
   String _token = '', _server = '';
   String? _grant;
   bool _busy = false;
@@ -47,6 +61,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
     _token = '';
     _server = '';
     _devices.clear();
+    _pendingSaves.clear();
     see = false;
     reveal = false;
     open = false;
@@ -87,6 +102,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
             };
         }
       }
+    unawaited(policies.acceptCapabilities(token, server, valid ? caps : null));
     notifyListeners();
   }
 
@@ -121,9 +137,54 @@ class RdgenDevicePasswords extends ChangeNotifier {
       await launchUrl(target, mode: LaunchMode.externalApplication);
   }
 
-  Future<void> copy(BuildContext context, String id) async {
-    if (_busy || !has(id)) return;
-    if (!reveal) {
+  Future<void> connectDevice(BuildContext context, String id) =>
+      _use(context, id, (password) async {
+        if (context.mounted) {
+          await connectPassword(context, id, password);
+        }
+      });
+
+  Future<void> queueSave(
+      String session, String id, String password, bool save) async {
+    _pendingSaves.remove(session);
+    if (!save) return;
+    final token = currentToken(), server = await currentServer();
+    if (token.isNotEmpty)
+      _pendingSaves[session] =
+          (id: id, password: password, token: token, server: server);
+  }
+
+  void discardSave(String session) => _pendingSaves.remove(session);
+  Future<void> completeSave(BuildContext context, String session) async {
+    final pending = _pendingSaves.remove(session);
+    if (pending == null || !await current(pending.token, pending.server))
+      return;
+    final policy = await policies.load(pending.id);
+    if (!policy.canSave || !context.mounted) return;
+    if (_token != pending.token || _server != pending.server) {
+      _generation++;
+      _grant = null;
+      _expires = null;
+      _devices.clear();
+      _token = pending.token;
+      _server = pending.server;
+    }
+    await _use(context, pending.id, (_) async {}, saving: pending.password);
+  }
+
+  // Retained for a possible future clipboard action. The key starts a connection.
+  Future<void> copy(BuildContext context, String id) =>
+      _use(context, id, (password) async {
+        if (!await writePassword(password))
+          throw StateError('clipboard_failed');
+        showToast(translate('Device password copied'));
+      }, requiresClipboard: true);
+
+  Future<void> _use(
+      BuildContext context, String id, Future<void> Function(String) consume,
+      {bool requiresClipboard = false, String? saving}) async {
+    if (_busy || (saving == null && !has(id))) return;
+    if (saving == null && !reveal) {
       _busy = true;
       try {
         await showDialog<void>(
@@ -220,12 +281,17 @@ class RdgenDevicePasswords extends ChangeNotifier {
       }
     }
 
+    Future<http.Response> operation() => saving == null
+        ? post('devices/${Uri.encodeComponent(id)}/saved-password/reveal', {},
+            grant: true)
+        : post('devices/${Uri.encodeComponent(id)}/saved-password',
+            {'password': saving},
+            grant: true);
     try {
       // Fail before requesting a secret on platforms without ownership-safe clipboard support.
-      if (!clipboardSupported()) throw StateError('clipboard_unsupported');
-      var response = await post(
-          'devices/${Uri.encodeComponent(id)}/saved-password/reveal', {},
-          grant: true);
+      if (requiresClipboard && !clipboardSupported())
+        throw StateError('clipboard_unsupported');
+      var response = await operation();
       if (response.statusCode == 428) {
         _grant = null;
         _expires = null;
@@ -244,8 +310,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
                         if (methods.contains('password'))
                           SimpleDialogOption(
                               onPressed: () => Navigator.pop(c, 'password'),
-                              child:
-                                  Text(translate('Console account password'))),
+                              child: Text(translate('Account password'))),
                         if (methods.contains('oidc'))
                           SimpleDialogOption(
                               onPressed: () => Navigator.pop(c, 'oidc'),
@@ -349,32 +414,35 @@ class RdgenDevicePasswords extends ChangeNotifier {
         final relative = DateTime.now()
             .add(Duration(seconds: (data['expires_in'] as int).clamp(0, 300)));
         _expires = expiration.isBefore(relative) ? expiration : relative;
-        response = await post(
-            'devices/${Uri.encodeComponent(id)}/saved-password/reveal', {},
-            grant: true);
+        response = await operation();
       }
       require(response, 200);
+      if (saving != null) {
+        if (decode(response)['saved'] != true) throw StateError('unavailable');
+        showToast(translate('Device password saved on server'));
+        await rdgenNotifyDeviceChanged(base, id);
+        return;
+      }
       final password = decode(response)['password'];
       if (password is! String ||
           !await current(token, server) ||
           generation != _generation) return;
-      if (!await writePassword(password)) throw StateError('clipboard_failed');
-      showToast(translate('Device password copied'));
+      await consume(password);
     } catch (failure) {
       if (!cancelled &&
           generation == _generation &&
           await current(token, server)) {
         final code = failure is StateError ? failure.message : 'unavailable';
         const messages = {
-          'invalid_credentials': 'Incorrect Console account password',
+          'invalid_credentials': 'Incorrect Account password',
           'forbidden': 'The current user cannot access saved device passwords',
           'device_not_found': 'Device is unavailable',
           'password_not_found': 'No saved password for this device',
           'confirmation_required': 'Identity confirmation is required again',
           'confirmation_failed': 'Identity confirmation failed',
           'challenge_expired': 'Identity confirmation expired',
-          'unauthenticated': 'Sign in to copy the device password',
-          'rate_limited': 'Please wait before copying the password again',
+          'unauthenticated': 'Sign in to use the device password',
+          'rate_limited': 'Please wait before using the password again',
           'clipboard_failed': 'Could not copy the device password',
           'clipboard_unsupported':
               'Secure password clipboard is unavailable on this platform',
@@ -417,14 +485,16 @@ class _PasswordPromptState extends State<_PasswordPrompt> {
   @override
   Widget build(BuildContext context) => AlertDialog(
           title: Text(translate('Confirm your identity')),
-          content: TextField(
-              controller: controller,
-              obscureText: true,
-              autofocus: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                  labelText: translate('Console account password'))),
+          content: SizedBox(
+              width: 420,
+              child: TextField(
+                  controller: controller,
+                  obscureText: true,
+                  autofocus: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                      labelText: translate('Account password')))),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(context),
@@ -446,17 +516,48 @@ class RdgenPasswordKey extends StatelessWidget {
       builder: (context, _) {
         if (!isDesktop || !model.has(id)) return const SizedBox.shrink();
         return GestureDetector(
-            onDoubleTap: () => model.copy(context, id),
-            child: IconButton(
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints:
-                    const BoxConstraints.tightFor(width: 24, height: 24),
-                tooltip: translate(model.reveal
-                    ? 'Copy device password'
-                    : 'Password saved · Permission required'),
-                onPressed: () => model.copy(context, id),
-                icon:
-                    const Icon(Icons.key, size: 16, color: Color(0xFFD29922))));
+            onDoubleTap: () => model.connectDevice(context, id),
+            child: SizedBox(
+                width: 22,
+                height: 16,
+                child: IconButton(
+                    style: IconButton.styleFrom(
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints.tightFor(width: 22, height: 16),
+                    tooltip: translate(model.reveal
+                        ? 'Connect using saved device password'
+                        : 'Password saved · Permission required'),
+                    onPressed: () => model.connectDevice(context, id),
+                    icon: const CustomPaint(
+                        size: Size(16, 16), painter: _PasswordKeyPainter()))));
       });
+}
+
+class _PasswordKeyPainter extends CustomPainter {
+  const _PasswordKeyPainter();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFFD29922)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawCircle(const Offset(4.5, 6), 2.75, paint);
+    canvas.drawPath(
+        Path()
+          ..moveTo(7.25, 6)
+          ..lineTo(14.25, 6)
+          ..lineTo(14.25, 8.5)
+          ..moveTo(11.25, 6)
+          ..lineTo(11.25, 8),
+        paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PasswordKeyPainter oldDelegate) => false;
 }

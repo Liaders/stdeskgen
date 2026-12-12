@@ -4,9 +4,130 @@ import 'package:matcher/expect.dart' as matcher;
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import '../lib/models/rdgen_device_password_policy.dart';
 import '../lib/models/rdgen_device_password.dart';
 
 void main() {
+  test(
+      'Old servers never request password policy; explicit ownership is scoped to the current account',
+      () async {
+    final options = <String, String>{'access_token': 'token'};
+    var requests = 0;
+    final policies = RdgenPasswordPolicies(
+        getOption: (key) => options[key] ?? '',
+        setOption: (key, value) async {
+          options[key] = value;
+        },
+        currentServer: () async => 'https://console.test',
+        clientFactory: () => MockClient((request) async {
+              requests++;
+              matcher.expect(request.url.path,
+                  '/api/statusdesk/devices/123/password-policy');
+              matcher.expect(request.headers['Authorization'], 'Bearer token');
+              return http.Response(
+                  '{"version":1,"is_owned":true,"can_save":true,"can_reveal":true}',
+                  200);
+            }));
+    matcher.expect((await policies.load('123')).owned, false);
+    matcher.expect(requests, 0);
+    await policies.acceptCapabilities(
+        'token', 'https://console.test', {'version': 1, 'policy_version': 1});
+    final policy = await policies.load('123');
+    matcher.expect(policy.owned, true);
+    matcher.expect(policy.canSave, true);
+    matcher.expect(options['rdgen-password-owner-123'], isNotEmpty);
+    options['access_token'] = 'another';
+    matcher.expect((await policies.load('123')).owned, false);
+    matcher.expect(options['rdgen-password-owner-123'], '');
+    matcher.expect(requests, 1);
+  });
+  testWidgets(
+      'Server save is sent only after successful login, cancellation discards it',
+      (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+      context = c;
+      return const Scaffold();
+    })));
+    final options = <String, String>{'access_token': 'token'};
+    final policies = RdgenPasswordPolicies(
+        getOption: (key) => options[key] ?? '',
+        setOption: (key, value) async {
+          options[key] = value;
+        },
+        currentServer: () async => 'https://console.test',
+        clientFactory: () => MockClient((_) async => http.Response(
+            '{"version":1,"is_owned":false,"can_save":true,"can_reveal":true}',
+            200)));
+    await policies.acceptCapabilities(
+        'token', 'https://console.test', {'version': 1, 'policy_version': 1});
+    var writes = 0;
+    final model = RdgenDevicePasswords(
+        policies: policies,
+        currentToken: () => 'token',
+        currentServer: () async => 'https://console.test',
+        requestOverride: (request) async {
+          writes++;
+          matcher.expect(
+              request.url.path, '/api/statusdesk/devices/123/saved-password');
+          matcher
+              .expect(jsonDecode(request.body), {'password': ' exact secret '});
+          return http.Response('{"saved":true}', 200);
+        });
+    await model.queueSave('cancelled', '123', 'wrong', true);
+    matcher.expect(writes, 0);
+    model.discardSave('cancelled');
+    await model.completeSave(context, 'cancelled');
+    matcher.expect(writes, 0);
+    await model.queueSave('success', '123', ' exact secret ', true);
+    matcher.expect(writes, 0);
+    await model.completeSave(context, 'success');
+    matcher.expect(writes, 1);
+    await model.completeSave(context, 'success');
+    matcher.expect(writes, 1);
+  });
+  testWidgets(
+      'Key connects with the exact secret and never writes to the clipboard',
+      (tester) async {
+    var connects = 0;
+    final model = RdgenDevicePasswords(
+        currentToken: () => 'token',
+        currentServer: () async => 'https://console.test',
+        writePassword: (_) async => throw StateError('must not copy'),
+        connectPassword: (context, id, password) async {
+          matcher.expect(id, '123');
+          matcher.expect(password, ' exact secret ');
+          connects++;
+        },
+        requestOverride: (_) async =>
+            http.Response('{"password":" exact secret "}', 200));
+    model.accept('token', 'https://console.test', [
+      {
+        'device_passwords': {
+          'version': 1,
+          'can_see_presence': true,
+          'can_reveal': true
+        },
+        'data': [
+          {'id': '123', 'has_saved_password': true}
+        ]
+      }
+    ]);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Center(
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+      const Text('Alias'),
+      RdgenPasswordKey('123', service: model)
+    ])))));
+    matcher.expect(
+        tester.getSize(find.byType(IconButton)).height, lessThanOrEqualTo(16));
+    await tester.tap(find.byType(IconButton));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    matcher.expect(connects, 1);
+  });
   testWidgets('Double clicking a password key never activates the device card',
       (tester) async {
     final model = RdgenDevicePasswords(currentToken: () => 'token');
@@ -29,9 +150,9 @@ void main() {
       onDoubleTap: () => connections++,
       child: RdgenPasswordKey('123', service: model),
     ))));
-    await tester.tap(find.byIcon(Icons.key));
+    await tester.tap(find.byType(IconButton));
     await tester.pump(const Duration(milliseconds: 80));
-    await tester.tap(find.byIcon(Icons.key));
+    await tester.tap(find.byType(IconButton));
     await tester.pumpAndSettle();
     matcher.expect(connections, 0);
     matcher.expect(
@@ -101,7 +222,7 @@ void main() {
     ]);
     final copying = model.copy(context, '123');
     await tester.pumpAndSettle();
-    matcher.expect(find.text('Console account password'), findsOneWidget);
+    matcher.expect(find.text('Account password'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'personal-password');
     await tester.tap(find.widgetWithText(ElevatedButton, 'Confirm'));
     await tester.pumpAndSettle();

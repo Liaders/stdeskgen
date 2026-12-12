@@ -2,7 +2,8 @@
 from pathlib import Path
 
 def apply(root):
-    for name in ['device_password','password_clipboard','password_clipboard_stub']:
+    _apply_password_policy(root)
+    for name in ['device_password','device_password_policy','password_clipboard','password_clipboard_stub']:
         (root/f'flutter/lib/models/rdgen_{name}.dart').write_text(
             Path(__file__).with_name(name+'.dart').read_text(encoding='utf-8'),encoding='utf-8')
     user=root/'flutter/lib/models/user_model.dart'
@@ -90,3 +91,92 @@ def apply(root):
             return Ok(vec![]);
         }""")
         clipboard.write_text(text,encoding='utf-8')
+
+
+def _apply_password_policy(root):
+    def patch(path, old, new):
+        text = path.read_text(encoding='utf-8')
+        if text.count(old) != 1:
+            raise ValueError('Incompatible password policy: ' + old[:80])
+        path.write_text(text.replace(old, new), encoding='utf-8')
+    pub = root/'flutter/pubspec.yaml'
+    if pub.exists():
+        text = pub.read_text(encoding='utf-8')
+        if '\n  crypto:' not in text:
+            patch(pub, '\ndependencies:', '\ndependencies:\n  crypto: ^3.0.3')
+    common = root/'flutter/lib/common.dart'
+    text = common.read_text(encoding='utf-8')
+    common.write_text("import 'models/rdgen_device_password_policy.dart';\n" + text, encoding='utf-8')
+    patch(common, "  if (id == '') return;", "  if (id.isNotEmpty) await rdgenPasswordPolicies.load(id.replaceAll(' ', '').replaceFirst(RegExp(r'/r$'), ''));\n  if (id == '') return;")
+    dialog = root/'flutter/lib/common/widgets/dialog.dart'
+    text = dialog.read_text(encoding='utf-8')
+    dialog.write_text("import '../../models/rdgen_device_password.dart';\nimport '../../models/rdgen_device_password_policy.dart';\n" + text, encoding='utf-8')
+    patch(dialog, "  var rememberPassword = false;", """  final passwordPeerId = await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') ?? '';
+  final policy = passwordController == null || passwordPeerId.isEmpty
+      ? const RdgenPasswordPolicy() : await rdgenPasswordPolicies.load(passwordPeerId);
+  var saveOnServer = false;
+  var rememberPassword = false;""")
+    patch(dialog, "  if (passwordController != null) {\n    rememberPassword =", "  if (passwordController != null && policy.owned) {\n    rememberPassword =")
+    patch(dialog, '    submit() {\n      if (osUsernameController != null)', '    submit() async {\n      if (osUsernameController != null)')
+    patch(dialog, "      final password = passwordController?.text.trim() ?? '';", "      final password = passwordController?.text ?? '';")
+    patch(dialog, '      gFFI.login(\n', """      await rdgenDevicePasswords.queueSave(sessionId.toString(), passwordPeerId, password, saveOnServer);
+      gFFI.login(
+""")
+    patch(dialog, '        rememberPassword,\n      );', '        policy.owned && rememberPassword,\n      );')
+    patch(dialog, "          rememberWidget(\n            translate('Remember password'),", "          if (policy.owned) rememberWidget(\n            translate('Remember password'),")
+    anchor = """          PasswordWidget(
+            controller: passwordController,
+            autoFocus: osUsernameController == null,
+          ),"""
+    patch(dialog, anchor, anchor + """
+          if (policy.canSave) ...[
+            rememberWidget(translate('Save password on server'), saveOnServer,
+              (v) { if (v != null) setState(() => saveOnServer = v); }),
+            Text(translate('Next time, your account password will be enough to access this device.'),
+              style: Theme.of(context).textTheme.bodySmall),
+          ],""")
+    patch(dialog, 'void clientClose(SessionID sessionId, FFI ffi) async {',
+          'void clientClose(SessionID sessionId, FFI ffi) async {\n  rdgenDevicePasswords.discardSave(sessionId.toString());')
+    model = root/'flutter/lib/models/model.dart'
+    text = model.read_text(encoding='utf-8')
+    model.write_text("import 'rdgen_device_password.dart';\n" + text, encoding='utf-8')
+    patch(model, "    if (type == 're-input-password') {", "    if (type == 're-input-password') {\n      rdgenDevicePasswords.discardSave(sessionId.toString());")
+    patch(model, '      await bind.sessionClose(sessionId: sessionId);', '      rdgenDevicePasswords.discardSave(sessionId.toString());\n      await bind.sessionClose(sessionId: sessionId);')
+    patch(model, '  handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {',
+        """  handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {
+    if (!isCache && Get.context != null) {
+      unawaited(rdgenDevicePasswords.completeSave(Get.context!, sessionId.toString()));
+    }""")
+    client = root/'src/client.rs'
+    if not client.exists(): return
+    text = client.read_text(encoding='utf-8')
+    helper = """
+// The legacy paths remain available for restoring the previous policy explicitly.
+fn rdgen_local_password_allowed(id: &str) -> bool {
+    if LocalConfig::get_option("rdgen-device-password-legacy") == "Y" { return true; }
+    let token = LocalConfig::get_option("access_token");
+    if token.is_empty() { return false; }
+    let scope = format!("{:x}", Sha256::digest(format!("{}\\n{}", token, crate::ui_interface::get_api_server()).as_bytes()));
+    let value = LocalConfig::get_option(&format!("rdgen-password-owner-{}", id));
+    let Some((owner, until)) = value.split_once(':') else { return false; };
+    owner == scope && until.parse::<u64>().map(|until|
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|now| now.as_secs() < until).unwrap_or(false)).unwrap_or(false)
+}
+"""
+    text = helper + text
+    client.write_text(text, encoding='utf-8')
+    patch(client, '        let config = self.load_config();\n        self.remember = !config.password.is_empty();',
+          """        let mut config = self.load_config();
+        if !rdgen_local_password_allowed(&self.id) { config.password.clear(); }
+        self.remember = !config.password.is_empty();""")
+    patch(client, '        let remember = self.remember;', '        let remember = self.remember && rdgen_local_password_allowed(&self.id);')
+    patch(client, '            if self.password_source.is_personal_ab(&password) {',
+          '            if LocalConfig::get_option("rdgen-device-password-legacy") == "Y" && self.password_source.is_personal_ab(&password) {')
+    patch(client, '            if !self.skips_saved_password()\n                && !config.password.is_empty()\n',
+          '            if LocalConfig::get_option("rdgen-device-password-legacy") == "Y" && !self.skips_saved_password()\n                && !config.password.is_empty()\n')
+    patch(client, '    if password.is_empty() {\n        try_get_password_from_personal_ab(lc.clone(), &mut password);',
+          '    if password.is_empty() && LocalConfig::get_option("rdgen-device-password-legacy") == "Y" {\n        try_get_password_from_personal_ab(lc.clone(), &mut password);')
+    session = root/'src/ui_session_interface.rs'
+    patch(session, '    pub fn get_option(&self, k: String) -> String {',
+          '    pub fn get_option(&self, k: String) -> String {\n        if k == "rdgen-peer-id" { return self.get_id(); }')

@@ -21,7 +21,7 @@ class SessionWorkGroupTests(unittest.TestCase):
             root = Path(directory)
             data = subprocess.check_output(['git', '-c', f'safe.directory={source.as_posix()}',
                 '-C', str(source), 'archive', os.environ.get('RUSTDESK_TEST_REF', 'HEAD'),
-                'Cargo.toml', 'flutter/lib', 'src/lang'])
+                'Cargo.toml', 'flutter/lib', 'src/lang', 'src/client.rs', 'src/ui_session_interface.rs'])
             with tarfile.open(fileobj=io.BytesIO(data)) as archive:
                 archive.extractall(root, filter='data')
             path = root/'flutter/lib/models/model.dart'
@@ -59,6 +59,10 @@ class SessionWorkGroupTests(unittest.TestCase):
             self.assertNotIn('mainSetLocalOption', text[text.index('  String? _rdgen'):text.index('  void _queryAuditGuid')])
             apply_titles(root)
             apply_desktop(root, {'slim_ui': True})
+            core = (root/'src/client.rs').read_text(encoding='utf-8')
+            self.assertIn('self.remember && rdgen_local_password_allowed(&self.id)', core)
+            self.assertIn('if !rdgen_local_password_allowed(&self.id) { config.password.clear(); }', core)
+            self.assertIn('LocalConfig::get_option("rdgen-device-password-legacy") == "Y" && !self.skips_saved_password()', core)
             base = tomllib.loads((root/'Cargo.toml').read_text(encoding='utf-8'))['package']['version']
             apply_profile(root, base, {'schema_version': 1, 'device_names': True, 'colleagues': True, 'organizations': True})
             self.assertIn('preferredGroupId: rdgenPreferredWorkGroupId', text)
@@ -101,13 +105,13 @@ class SessionWorkGroupTests(unittest.TestCase):
             shutil.copyfile(Path(__file__).resolve().parents[2]/'rustdesk/flutter/lib/common/formatter/id_formatter.dart',
                             root/'lib/common/formatter/id_formatter.dart')
             (root/'test').mkdir()
-            for name in ['session_work_groups', 'session_work_groups_ui', 'work_group_origin', 'organization_choices', 'compact_session_toolbar', 'organization_api', 'organization_store', 'organization_editor', 'session_organization', 'organization_toolbar', 'device_password', 'password_clipboard', 'password_clipboard_stub']:
+            for name in ['session_work_groups', 'session_work_groups_ui', 'work_group_origin', 'organization_choices', 'compact_session_toolbar', 'organization_api', 'organization_store', 'organization_editor', 'session_organization', 'organization_toolbar', 'device_password', 'device_password_policy', 'password_clipboard', 'password_clipboard_stub']:
                 shutil.copyfile(Path(__file__).with_name(name+'.dart'), root/f'lib/models/rdgen_{name}.dart')
             shutil.copyfile(Path(__file__).with_name('session_work_groups_widget_test.dart'), root/'test/picker_test.dart')
             shutil.copyfile(Path(__file__).with_name('compact_session_toolbar_test.dart'), root/'test/toolbar_test.dart')
             shutil.copyfile(Path(__file__).with_name('organization_editor_test.dart'), root/'test/editor_test.dart')
             shutil.copyfile(Path(__file__).with_name('device_password_test.dart'), root/'test/device_password_test.dart')
-            (root/'pubspec.yaml').write_text('name: session_work_groups_test\nenvironment:\n  sdk: ">=3.5.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\ndev_dependencies:\n  ffi: ^2.1.0\n  url_launcher: ^6.3.0\n  flutter_test:\n    sdk: flutter\n', encoding='utf-8')
+            (root/'pubspec.yaml').write_text('name: session_work_groups_test\nenvironment:\n  sdk: ">=3.5.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\ndev_dependencies:\n  ffi: ^2.1.0\n  crypto: ^3.0.3\n  url_launcher: ^6.3.0\n  flutter_test:\n    sdk: flutter\n', encoding='utf-8')
             # Exercise the generated upstream rendering classes, not stand placeholders.
             with tempfile.TemporaryDirectory() as upstream_directory:
                 upstream = Path(upstream_directory)
@@ -136,6 +140,7 @@ export 'package:flutter/material.dart';
 class MyTheme { static const accent = Color(0xffef7f1a); }
 String translate(String value) => value;
 void showToast(String value) {}
+Future<void> connect(BuildContext context, String id, {String? password, bool? isSharedPassword}) async {}
 const isDesktop = true;
 final gFFI = _FFI();
 class _FFI { final groupModel = _Group(); }
