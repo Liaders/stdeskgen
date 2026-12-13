@@ -53,6 +53,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
   int _generation = 0;
   DateTime? _expires, _retryAt;
   bool see = false, reveal = false, open = false;
+  bool bulkDeleteSupported = false, canDeleteAll = false;
   bool rememberDaySupported = false;
   bool _rememberedDay = false;
   bool get hasRememberedConfirmation => authorized && _rememberedDay &&
@@ -71,6 +72,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
     see = false;
     reveal = false;
     open = false;
+    bulkDeleteSupported = false;
+    canDeleteAll = false;
     notifyListeners();
   }
 
@@ -98,6 +101,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
     rememberDaySupported = valid && caps['remember_until_end_of_day_supported'] == true;
     reveal = valid && caps['can_reveal'] == true;
     open = valid && caps['can_open_device_page'] == true;
+    bulkDeleteSupported = valid && caps['bulk_delete_version'] == 1;
+    canDeleteAll = bulkDeleteSupported && caps['can_delete_all'] == true;
     if (valid)
       for (final page in pages) {
         for (final row in page['data'] as List) {
@@ -110,12 +115,58 @@ class RdgenDevicePasswords extends ChangeNotifier {
         }
       }
     unawaited(policies.acceptCapabilities(token, server, valid ? caps : null));
+    unawaited(policies.cachePresence(token, server,
+        _devices.entries.where((e) => e.value['has_saved_password'] == true)
+            .map((e) => e.key).toList()));
     notifyListeners();
   }
 
   bool get authorized => _token.isNotEmpty && _token == currentToken();
   bool has(String id) =>
       authorized && see && _devices[id]?['has_saved_password'] == true;
+  bool canConnect(String id) => has(id) && reveal;
+
+  Future<void> prepareDevice(String id, RdgenPasswordPolicy policy) async {
+    final token = currentToken(), server = await currentServer();
+    if (!await current(token, server)) return;
+    if (_token != token || _server != server) reset();
+    _token = token;
+    _server = server;
+    if (policy.hasSavedPassword) {
+      see = true;
+      reveal = policy.canReveal;
+      _devices.putIfAbsent(id, () => {})['has_saved_password'] = true;
+    }
+    notifyListeners();
+  }
+
+  Future<void> loginSession(BuildContext context, String id,
+      Future<void> Function(String) login) => _use(context, id, login);
+
+  Future<void> deleteAllPasswords(BuildContext context) async {
+    if (_busy || !authorized || !canDeleteAll) return;
+    final token = _token, server = _server;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(translate('Delete all device passwords?')),
+        content: SizedBox(width: 480, child: Text(translate(
+          'All device passwords saved on the server will be permanently deleted. You will need to enter device passwords again.'))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(translate('Cancel'))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error,
+              foregroundColor: Theme.of(c).colorScheme.onError),
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(translate('Delete all passwords'))),
+        ]));
+    if (confirmed != true || !context.mounted || !await current(token, server)) return;
+    // Destruction always requires fresh identity confirmation.
+    _grant = null;
+    _expires = null;
+    _rememberedDay = false;
+    await _use(context, '', (_) async {}, deleteAll: true);
+  }
   String title(String id, String label, bool hasLocalAlias) => has(id) &&
           !hasLocalAlias &&
           (_devices[id]?['alias'] as String? ?? '').trim().isEmpty
@@ -194,9 +245,9 @@ class RdgenDevicePasswords extends ChangeNotifier {
   Future<void> _use(
       BuildContext context, String id, Future<void> Function(String) consume,
       {bool requiresClipboard = false, String? saving, String? accountPassword,
-       bool rememberDay = false, bool? rememberSupported}) async {
-    if (_busy || (saving == null && !has(id))) return;
-    if (saving == null && !reveal) {
+       bool rememberDay = false, bool? rememberSupported, bool deleteAll = false}) async {
+    if (_busy || (deleteAll ? !authorized || !canDeleteAll : saving == null && !has(id))) return;
+    if (!deleteAll && saving == null && !reveal) {
       _busy = true;
       try {
         await showDialog<void>(
@@ -293,7 +344,9 @@ class RdgenDevicePasswords extends ChangeNotifier {
       }
     }
 
-    Future<http.Response> operation() => saving == null
+    Future<http.Response> operation() => deleteAll
+        ? post('saved-passwords/delete-all', {'confirm': true}, grant: true)
+        : saving == null
         ? post('devices/${Uri.encodeComponent(id)}/saved-password/reveal', {},
             grant: true)
         : post('devices/${Uri.encodeComponent(id)}/saved-password',
@@ -333,7 +386,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
         }
         if (method == null) return;
         http.Response confirmation;
-        final canRemember = rememberSupported ?? rememberDaySupported;
+        final canRemember = !deleteAll && (rememberSupported ?? rememberDaySupported);
         if (method == 'password') {
           if (!context.mounted) return;
           String? password = accountPassword;
@@ -442,6 +495,22 @@ class RdgenDevicePasswords extends ChangeNotifier {
         response = await operation();
       }
       require(response, 200);
+      if (deleteAll) {
+        final deleted = decode(response)['deleted_count'];
+        if (deleted is! int || deleted < 0) throw StateError('unavailable');
+        for (final device in _devices.values) {
+          device['has_saved_password'] = false;
+        }
+        _pendingSaves.clear();
+        _grant = null;
+        _expires = null;
+        _rememberedDay = false;
+        await policies.cachePresence(token, server, []);
+        notifyListeners();
+        showToast(translate('Saved device passwords deleted'));
+        unawaited(gFFI.groupModel.pull(force: true));
+        return;
+      }
       if (saving != null) {
         if (decode(response)['saved'] != true) throw StateError('unavailable');
         showToast(translate('Device password saved on server'));
@@ -473,7 +542,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
               'Secure password clipboard is unavailable on this platform',
         };
         showToast(translate(
-            messages[code] ?? 'Could not retrieve the device password'));
+            messages[code] ?? (deleteAll ? 'Could not delete saved passwords' : 'Could not retrieve the device password')));
         if (code == 'forbidden' ||
             code == 'password_not_found' ||
             code == 'device_not_found') {
@@ -486,6 +555,59 @@ class RdgenDevicePasswords extends ChangeNotifier {
       client.close();
       _busy = false;
     }
+  }
+}
+
+class RdgenPasswordShredder extends StatefulWidget {
+  final RdgenDevicePasswords? service;
+  const RdgenPasswordShredder({super.key, this.service});
+  @override
+  State<RdgenPasswordShredder> createState() => _RdgenPasswordShredderState();
+}
+
+class _RdgenPasswordShredderState extends State<RdgenPasswordShredder> {
+  bool busy = false;
+  @override
+  Widget build(BuildContext context) {
+    final model = widget.service ?? rdgenDevicePasswords;
+    return ListenableBuilder(
+      listenable: model,
+      builder: (context, _) => SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(translate('Shredder'), style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 20),
+          Card(child: Padding(padding: const EdgeInsets.all(24),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(translate('Delete saved device passwords'),
+                style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 16),
+              Text(translate('All device passwords saved on the server will be permanently deleted. You will need to enter device passwords again.')),
+              const SizedBox(height: 12),
+              Text(translate('Deletion requires confirmation and fresh identity verification.')),
+              const SizedBox(height: 12),
+              if (!model.authorized)
+                Text(translate('Sign in to manage saved passwords'))
+              else if (!model.bulkDeleteSupported)
+                Text(translate('Deleting all passwords requires a server API update'))
+              else if (!model.canDeleteAll)
+                Text(translate('You do not have permission to delete all saved passwords')),
+              const SizedBox(height: 20),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError),
+                icon: const Icon(Icons.delete_forever_outlined),
+                label: Text(translate('Delete all passwords from server')),
+                onPressed: busy || !model.authorized || !model.canDeleteAll ? null : () async {
+                  setState(() => busy = true);
+                  try {
+                    await model.deleteAllPasswords(context);
+                  } finally {
+                    if (mounted) setState(() => busy = false);
+                  }
+                }),
+            ]))),
+        ])));
   }
 }
 
@@ -525,6 +647,9 @@ class _PasswordPromptState extends State<_PasswordPrompt> {
                   title: Text(translate('Remember until end of day')),
                   value: rememberDay,
                   onChanged: (value) => setState(() => rememberDay = value == true)),
+                if (widget.canRemember) Text(
+                  translate('You will not need to enter your account password again until the end of the day.'),
+                  style: Theme.of(context).textTheme.bodySmall),
               ])),
           actions: [
             TextButton(
@@ -567,12 +692,12 @@ class RdgenPasswordKey extends StatelessWidget {
                         : 'Password saved · Permission required'),
                     onPressed: () => model.connectDevice(context, id),
                     icon: const CustomPaint(
-                        size: Size(16, 16), painter: _PasswordKeyPainter())))));
+                        size: Size(16, 16), painter: RdgenPasswordKeyPainter())))));
       });
 }
 
-class _PasswordKeyPainter extends CustomPainter {
-  const _PasswordKeyPainter();
+class RdgenPasswordKeyPainter extends CustomPainter {
+  const RdgenPasswordKeyPainter();
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
@@ -598,5 +723,5 @@ class _PasswordKeyPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _PasswordKeyPainter oldDelegate) => false;
+  bool shouldRepaint(covariant RdgenPasswordKeyPainter oldDelegate) => false;
 }

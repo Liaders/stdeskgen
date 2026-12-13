@@ -4,9 +4,10 @@ import 'package:crypto/crypto.dart';
 import 'platform_model.dart';
 
 class RdgenPasswordPolicy {
-  final bool owned, canSave, rememberUntilEndOfDay;
+  final bool owned, canSave, rememberUntilEndOfDay, hasSavedPassword, canReveal;
   const RdgenPasswordPolicy({this.owned = false, this.canSave = false,
-    this.rememberUntilEndOfDay = false});
+    this.rememberUntilEndOfDay = false, this.hasSavedPassword = false,
+    this.canReveal = false});
 }
 
 // Capability metadata only. Passwords never enter this cache or local options.
@@ -26,6 +27,25 @@ class RdgenPasswordPolicies {
             ((key, value) => bind.mainSetLocalOption(key: key, value: value)),
         currentServer = currentServer ?? (() => bind.mainGetApiServer());
   final Map<String, Future<RdgenPasswordPolicy>> _pending = {};
+  Future<void> cachePresence(String token, String server, List<String> ids) async {
+    if (token != getOption('access_token') || server != await currentServer()) return;
+    await setOption('rdgen-password-presence', jsonEncode({
+      'scope': sha256.convert(utf8.encode('$token\n$server')).toString(),
+      'expires': DateTime.now().millisecondsSinceEpoch + 300000,
+      'ids': ids,
+    }));
+  }
+
+  bool _hasCachedPassword(String scope, String id) {
+    try {
+      final data = jsonDecode(getOption('rdgen-password-presence'));
+      return data is Map && data['scope'] == scope &&
+        data['expires'] is int && data['expires'] > DateTime.now().millisecondsSinceEpoch &&
+        data['ids'] is List && data['ids'].contains(id);
+    } catch (_) {
+      return false;
+    }
+  }
   Future<void> acceptCapabilities(
       String token, String server, dynamic caps) async {
     if (token != getOption('access_token') || server != await currentServer())
@@ -85,6 +105,9 @@ class RdgenPasswordPolicies {
           if (data is Map && data['version'] == 1) {
             result = RdgenPasswordPolicy(
                 owned: data['is_owned'] == true,
+                canReveal: data['can_reveal'] == true,
+                hasSavedPassword: data['has_saved_password'] is bool
+                    ? data['has_saved_password'] == true : _hasCachedPassword(scope, id),
                 rememberUntilEndOfDay: getOption('rdgen-password-day-support') == scope,
                 canSave:
                     data['can_save'] == true && data['can_reveal'] == true);

@@ -9,6 +9,78 @@ import '../lib/models/rdgen_device_password_policy.dart';
 import '../lib/models/rdgen_device_password.dart';
 
 void main() {
+  testWidgets('Shredder is disabled without support and cancellation never calls the API',
+      (tester) async {
+    var requests = 0;
+    final model = RdgenDevicePasswords(
+      currentToken: () => 'token',
+      currentServer: () async => 'https://console.test',
+      requestOverride: (_) async {
+        requests++;
+        return http.Response('{"deleted_count":1}', 200);
+      });
+    await tester.pumpWidget(MaterialApp(home: RdgenPasswordShredder(service: model)));
+    await tester.tap(find.text('Delete all passwords from server'));
+    await tester.pumpAndSettle();
+    matcher.expect(requests, 0);
+    matcher.expect(find.byType(AlertDialog), findsNothing);
+    model.accept('token', 'https://console.test', [{
+      'device_passwords': {'version': 1, 'bulk_delete_version': 1, 'can_delete_all': true},
+      'data': [],
+    }]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete all passwords from server'));
+    await tester.pumpAndSettle();
+    matcher.expect(find.text('Delete all device passwords?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    matcher.expect(requests, 0);
+  });
+
+  testWidgets('Shredder confirms identity and clears keys only after server success',
+      (tester) async {
+    final calls = <String>[];
+    final model = RdgenDevicePasswords(
+      currentToken: () => 'token',
+      currentServer: () async => 'https://console.test',
+      requestOverride: (request) async {
+        calls.add(request.url.path);
+        if (request.url.path.endsWith('/password-confirmations')) {
+          matcher.expect(jsonDecode(request.body), {'method': 'password', 'password': 'account secret'});
+          return http.Response(jsonEncode({
+            'grant': 'fresh',
+            'expires_in': 300,
+            'expires_at': DateTime.now().toUtc().add(const Duration(minutes: 5)).toIso8601String(),
+          }), 200);
+        }
+        matcher.expect(request.url.path, '/api/statusdesk/saved-passwords/delete-all');
+        matcher.expect(jsonDecode(request.body), {'confirm': true});
+        if (request.headers['X-StatusDesk-Password-Grant'] != 'fresh') {
+          return http.Response('{"error":{"code":"confirmation_required","methods":["password"]}}', 428);
+        }
+        return http.Response('{"deleted_count":1}', 200);
+      });
+    model.accept('token', 'https://console.test', [{
+      'device_passwords': {'version': 1, 'bulk_delete_version': 1, 'can_delete_all': true,
+        'can_see_presence': true, 'can_reveal': true},
+      'data': [{'id': '123', 'has_saved_password': true}],
+    }]);
+    await tester.pumpWidget(MaterialApp(home: RdgenPasswordShredder(service: model)));
+    matcher.expect(model.canConnect('123'), isTrue);
+    await tester.tap(find.text('Delete all passwords from server'));
+    await tester.pumpAndSettle();
+    matcher.expect(calls, isEmpty);
+    await tester.tap(find.text('Delete all passwords'));
+    await tester.pumpAndSettle();
+    matcher.expect(model.has('123'), isTrue);
+    await tester.enterText(find.byType(TextField), 'account secret');
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    matcher.expect(calls.length, 3);
+    matcher.expect(model.has('123'), isFalse);
+    matcher.expect(model.hasRememberedConfirmation, isFalse);
+  });
+
   test(
       'Old servers never request password policy; explicit ownership is scoped to the current account',
       () async {

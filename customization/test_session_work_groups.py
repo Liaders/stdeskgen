@@ -77,6 +77,7 @@ class SessionWorkGroupTests(unittest.TestCase):
                 files = [path, toolbar, root/'flutter/lib/common/widgets/dialog.dart', root/'flutter/lib/common.dart', root/'flutter/lib/utils/multi_window_manager.dart',
                          *path.parent.glob('rdgen_*.dart')]
                 files.append(root/'flutter/lib/common/widgets/peer_card.dart')
+                files.append(root/'flutter/lib/desktop/pages/desktop_setting_page.dart')
                 files += [p for p in (root/'flutter/lib/desktop/pages').glob('*.dart')
                           if 'rdgenWorkGroupId' in p.read_text(encoding='utf-8')]
                 for file in files:

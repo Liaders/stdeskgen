@@ -3,6 +3,26 @@ from pathlib import Path
 
 def apply(root):
     _apply_password_policy(root)
+    settings = root/'flutter/lib/desktop/pages/desktop_setting_page.dart'
+    source = settings.read_text(encoding='utf-8')
+    source = "import '../../models/rdgen_device_password.dart';\n" + source
+    for old, new in [
+        ('  printer,\n  about,', '  printer,\n  shredder,\n  about,'),
+        ('    SettingsTabKey.about,', '    SettingsTabKey.shredder,\n    SettingsTabKey.about,'),
+        ("        case SettingsTabKey.about:\n          settingTabs", """        case SettingsTabKey.shredder:
+          settingTabs.add(_TabInfo(tab, 'Shredder', Icons.delete_forever_outlined, Icons.delete_forever));
+          break;
+        case SettingsTabKey.about:
+          settingTabs"""),
+        ('        case SettingsTabKey.about:\n          children', """        case SettingsTabKey.shredder:
+          children.add(const RdgenPasswordShredder());
+          break;
+        case SettingsTabKey.about:
+          children"""),
+    ]:
+        if source.count(old) != 1: raise ValueError('Incompatible shredder settings tab')
+        source = source.replace(old, new, 1)
+    settings.write_text(source, encoding='utf-8')
     for name in ['device_password','device_password_policy','password_clipboard','password_clipboard_stub']:
         (root/f'flutter/lib/models/rdgen_{name}.dart').write_text(
             Path(__file__).with_name(name+'.dart').read_text(encoding='utf-8'),encoding='utf-8')
@@ -51,6 +71,15 @@ def apply(root):
     card='flutter/lib/common/widgets/peer_card.dart'
     path=root/card;text=path.read_text(encoding='utf-8')
     text="import '../../models/rdgen_device_password.dart';\n"+text
+    connect_anchor = '      _connectAction(context),'
+    if text.count(connect_anchor) not in (1, 5):
+        raise ValueError('Incompatible server password menu')
+    text = text.replace(connect_anchor, connect_anchor + """
+      if (isDesktop && rdgenDevicePasswords.canConnect(peer.id))
+        MenuEntryButton<String>(
+          childBuilder: (style) => Text(translate('Connect with server password'), style: style),
+          proc: () => rdgenDevicePasswords.connectDevice(context, peer.id),
+          padding: menuPadding, dismissOnClicked: true),""")
     # Fit the name and key together, preserving the existing flexible title.
     start=0
     for _ in range(2):
@@ -114,6 +143,8 @@ def _apply_password_policy(root):
     patch(dialog, "  var rememberPassword = false;", """  final passwordPeerId = await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') ?? '';
   final policy = passwordController == null || passwordPeerId.isEmpty
       ? const RdgenPasswordPolicy() : await rdgenPasswordPolicies.load(passwordPeerId);
+  if (passwordController != null) await rdgenDevicePasswords.prepareDevice(passwordPeerId, policy);
+  final hasServerPassword = rdgenDevicePasswords.has(passwordPeerId);
   var saveOnServer = false;
   var accountPassword = '';
   var accountPasswordMissing = false;
@@ -133,19 +164,40 @@ def _apply_password_policy(root):
       gFFI.login(
 """)
     patch(dialog, '        rememberPassword,\n      );', '        policy.owned && rememberPassword,\n      );')
-    patch(dialog, "          rememberWidget(\n            translate('Remember password'),", "          if (policy.owned) rememberWidget(\n            translate('Remember password'),")
+    patch(dialog, "          rememberWidget(\n            translate('Remember password'),", "          if (policy.owned) rememberWidget(\n            translate('Save password locally'),")
     anchor = """          PasswordWidget(
             controller: passwordController,
             autoFocus: osUsernameController == null,
           ),"""
     patch(dialog, anchor, anchor + """
+          if (rdgenDevicePasswords.canConnect(passwordPeerId))
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: OutlinedButton.icon(
+                icon: const CustomPaint(size: Size(16, 16), painter: RdgenPasswordKeyPainter()),
+                label: Text(translate('Connect using password from server')),
+                onPressed: () => rdgenDevicePasswords.loginSession(context, passwordPeerId, (secret) async {
+                  if (!context.mounted) return;
+                  gFFI.login(osUsernameController?.text.trim() ?? '',
+                    osPasswordController?.text ?? '', sessionId, secret, false);
+                  close();
+                  dialogManager.showLoading(translate('Logging in...'), onCancel: closeConnection);
+                }),
+              )),
           if (policy.canSave) ...[
-            rememberWidget(translate('Save password on server'), saveOnServer,
+            rememberWidget(translate(hasServerPassword
+                ? 'Replace saved password on server' : 'Save password on server'), saveOnServer,
               (v) { if (v != null) setState(() {
                 saveOnServer = v;
                 accountPasswordMissing = false;
                 if (!v) accountPassword = '';
               }); }),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(translate(hasServerPassword
+                ? 'The entered password will replace the saved password after a successful connection.'
+                : 'Next time, your account password will be enough to access this device.'),
+                style: Theme.of(context).textTheme.bodySmall)),
             if (saveOnServer && !rdgenDevicePasswords.hasRememberedConfirmation) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -162,12 +214,13 @@ def _apply_password_policy(root):
                   },
                   onSubmitted: (_) => submit(),
                 )),
-              if (policy.rememberUntilEndOfDay)
+              if (policy.rememberUntilEndOfDay) ...[
                 rememberWidget(translate('Remember until end of day'), rememberDay,
                   (value) => setState(() => rememberDay = value == true)),
+                Text(translate('You will not need to enter your account password again until the end of the day.'),
+                  style: Theme.of(context).textTheme.bodySmall),
+              ],
             ],
-            Text(translate('Next time, your account password will be enough to access this device.'),
-              style: Theme.of(context).textTheme.bodySmall),
           ],""")
     patch(dialog, "          descWidget(translate('verify_rustdesk_password_tip')),",
           "          descWidget(translate('Enter device password')),")
