@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
@@ -56,6 +57,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
   bool bulkDeleteSupported = false, canDeleteAll = false;
   bool rememberDaySupported = false;
   bool _rememberedDay = false;
+  final Set<String> _automaticAttempts = {};
+  final Set<String> _serverPasswordAttempts = {};
   bool get hasRememberedConfirmation => authorized && _rememberedDay &&
       _grant != null && _expires != null && DateTime.now().isBefore(_expires!);
   void reset() {
@@ -69,6 +72,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
     _server = '';
     _devices.clear();
     _pendingSaves.clear();
+    _automaticAttempts.clear();
+    _serverPasswordAttempts.clear();
     see = false;
     reveal = false;
     open = false;
@@ -140,8 +145,68 @@ class RdgenDevicePasswords extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<String?> _automaticKey(String id) async {
+    if (currentToken().isEmpty) return null;
+    try {
+      final info = jsonDecode(policies.getOption('user_info'));
+      final name = info is Map ? info['name'] : null;
+      final server = await currentServer();
+      if (name is! String || name.isEmpty || server.isEmpty) return null;
+      final scope = jsonEncode([server.replaceFirst(RegExp(r'/$'), ''), name, id]);
+      return 'rdgen-auto-server-password-v1-${sha256.convert(utf8.encode(scope))}';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> automaticEnabled(String id) async {
+    final key = await _automaticKey(id);
+    return key != null && policies.getOption(key) == 'Y';
+  }
+
+  Future<bool> setAutomatic(String id, bool enabled) async {
+    final token = currentToken(), server = await currentServer();
+    final key = await _automaticKey(id);
+    if (key == null || !await current(token, server)) return false;
+    try {
+      await policies.setOption(key, enabled ? 'Y' : 'N');
+      return await current(token, server);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool serverPasswordAttempted(String session) => _serverPasswordAttempts.contains(session);
+
+  void closeSession(String session) {
+    discardSave(session);
+    _automaticAttempts.remove(session);
+    _serverPasswordAttempts.remove(session);
+  }
+
   Future<void> loginSession(BuildContext context, String id,
-      Future<void> Function(String) login) => _use(context, id, login);
+      Future<void> Function(String) login, {String? session}) =>
+    _use(context, id, (password) async {
+      if (session != null) {
+        _automaticAttempts.add(session);
+        _serverPasswordAttempts.add(session);
+      }
+      await login(password);
+    });
+
+  Future<bool> automaticLogin(BuildContext context, String id, String session,
+      Future<void> Function(String) login) async {
+    if (_automaticAttempts.contains(session) || !canConnect(id) ||
+        !await automaticEnabled(id) || !context.mounted) return false;
+    _automaticAttempts.add(session);
+    var submitted = false;
+    await loginSession(context, id, (password) async {
+      if (!context.mounted || !_automaticAttempts.contains(session)) return;
+      await login(password);
+      submitted = true;
+    }, session: session);
+    return submitted;
+  }
 
   Future<void> deleteAllPasswords(BuildContext context) async {
     if (_busy || !authorized || !canDeleteAll) return;
@@ -556,6 +621,31 @@ class RdgenDevicePasswords extends ChangeNotifier {
       _busy = false;
     }
   }
+}
+
+class RdgenServerPasswordButton extends StatelessWidget {
+  final VoidCallback? onPressed;
+  const RdgenServerPasswordButton({super.key, required this.onPressed});
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: double.infinity,
+    height: 44,
+    child: OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        backgroundColor: const Color(0xff302919),
+        foregroundColor: const Color(0xfff0c466),
+        side: const BorderSide(color: Color(0xff695024)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+      ),
+      onPressed: onPressed,
+      child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const CustomPaint(size: Size(16, 16), painter: RdgenPasswordKeyPainter()),
+          const SizedBox(width: 10),
+          Flexible(child: Text(translate('Connect using password from server'),
+            textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600))),
+        ])));
 }
 
 class RdgenPasswordShredder extends StatefulWidget {

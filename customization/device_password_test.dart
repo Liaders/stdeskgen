@@ -9,6 +9,111 @@ import '../lib/models/rdgen_device_password_policy.dart';
 import '../lib/models/rdgen_device_password.dart';
 
 void main() {
+  testWidgets('Server password button centers the key and label as one group',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
+      child: SizedBox(width: 520, child: RdgenServerPasswordButton(onPressed: () {}))))));
+    final button = tester.getRect(find.byType(OutlinedButton));
+    final key = tester.getRect(find.byWidgetPredicate(
+      (widget) => widget is CustomPaint && widget.painter is RdgenPasswordKeyPainter));
+    final label = tester.getRect(find.text('Connect using password from server'));
+    matcher.expect((key.left + label.right) / 2, closeTo(button.center.dx, 1));
+    matcher.expect(key.center.dy, closeTo(label.center.dy, 1));
+    matcher.expect(button.height, 44);
+    matcher.expect(tester.takeException(), isNull);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AlertDialog(
+      scrollable: true,
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const TextField(),
+          RdgenServerPasswordButton(onPressed: () {}),
+        ]))))));
+    await tester.pumpAndSettle();
+    matcher.expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Automatic server login is opt-in, scoped and bounded per session',
+      (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+      context = c;
+      return const Scaffold();
+    })));
+    final options = <String, String>{
+      'access_token': 'token',
+      'user_info': '{"name":"operator"}',
+    };
+    var server = 'https://console.test';
+    final policies = RdgenPasswordPolicies(
+      getOption: (key) => options[key] ?? '',
+      setOption: (key, value) async { options[key] = value; },
+      currentServer: () async => server);
+    var requests = 0, logins = 0;
+    var confirmationRequired = false;
+    final model = RdgenDevicePasswords(
+      policies: policies,
+      currentToken: () => options['access_token'] ?? '',
+      currentServer: () async => server,
+      requestOverride: (request) async {
+        requests++;
+        if (request.url.path.endsWith('/password-confirmations')) {
+          matcher.expect(jsonDecode(request.body), {'method': 'password', 'password': 'account secret'});
+          confirmationRequired = false;
+          return http.Response(jsonEncode({
+            'grant': 'renewed',
+            'expires_in': 300,
+            'expires_at': DateTime.now().toUtc().add(const Duration(minutes: 5)).toIso8601String(),
+          }), 200);
+        }
+        if (confirmationRequired) {
+          return http.Response('{"error":{"code":"confirmation_required","methods":["password"]}}', 428);
+        }
+        return http.Response('{"password":"server secret"}', 200);
+      });
+    model.accept('token', server, [{
+      'device_passwords': {'version': 1, 'can_see_presence': true, 'can_reveal': true},
+      'data': [{'id': '123', 'has_saved_password': true}],
+    }]);
+    Future<void> login(String password) async {
+      matcher.expect(password, 'server secret');
+      logins++;
+    }
+    matcher.expect(await model.automaticLogin(context, '123', 'session', login), isFalse);
+    matcher.expect(requests, 0);
+    matcher.expect(await model.setAutomatic('123', true), isTrue);
+    matcher.expect(await model.automaticEnabled('123'), isTrue);
+    matcher.expect(await model.automaticEnabled('456'), isFalse);
+    options['user_info'] = '{"name":"other"}';
+    matcher.expect(await model.automaticEnabled('123'), isFalse);
+    options['user_info'] = '{"name":"operator"}';
+    server = 'https://other.test';
+    matcher.expect(await model.automaticEnabled('123'), isFalse);
+    server = 'https://console.test';
+    matcher.expect(await model.automaticLogin(context, '123', 'session', login), isTrue);
+    matcher.expect(await model.automaticLogin(context, '123', 'session', login), isFalse);
+    matcher.expect(requests, 1);
+    matcher.expect(logins, 1);
+    matcher.expect(model.serverPasswordAttempted('session'), isTrue);
+    confirmationRequired = true;
+    final next = model.automaticLogin(context, '123', 'next-session', login);
+    await tester.pumpAndSettle();
+    matcher.expect(find.text('Account password'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'account secret');
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    matcher.expect(await next, isTrue);
+    matcher.expect(requests, 4);
+    matcher.expect(logins, 2);
+    model.closeSession('session');
+    matcher.expect(model.serverPasswordAttempted('session'), isFalse);
+    model.reset();
+    matcher.expect(await model.automaticEnabled('123'), isTrue);
+    await model.setAutomatic('123', false);
+    matcher.expect(await model.automaticEnabled('123'), isFalse);
+    matcher.expect(options.values, isNot(contains('server secret')));
+  });
+
   testWidgets('Shredder is disabled without support and cancellation never calls the API',
       (tester) async {
     var requests = 0;

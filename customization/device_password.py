@@ -145,6 +145,7 @@ def _apply_password_policy(root):
       ? const RdgenPasswordPolicy() : await rdgenPasswordPolicies.load(passwordPeerId);
   if (passwordController != null) await rdgenDevicePasswords.prepareDevice(passwordPeerId, policy);
   final hasServerPassword = rdgenDevicePasswords.has(passwordPeerId);
+  var automaticServerPassword = await rdgenDevicePasswords.automaticEnabled(passwordPeerId);
   var saveOnServer = false;
   var accountPassword = '';
   var accountPasswordMissing = false;
@@ -170,20 +171,39 @@ def _apply_password_policy(root):
             autoFocus: osUsernameController == null,
           ),"""
     patch(dialog, anchor, anchor + """
-          if (rdgenDevicePasswords.canConnect(passwordPeerId))
+          if (rdgenDevicePasswords.serverPasswordAttempted(sessionId.toString()))
+            Text(translate('The server password did not work. Enter the device password.'),
+              style: Theme.of(context).textTheme.bodySmall),
+          if (rdgenDevicePasswords.canConnect(passwordPeerId)) ...[
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              child: OutlinedButton.icon(
-                icon: const CustomPaint(size: Size(16, 16), painter: RdgenPasswordKeyPainter()),
-                label: Text(translate('Connect using password from server')),
+              child: RdgenServerPasswordButton(
                 onPressed: () => rdgenDevicePasswords.loginSession(context, passwordPeerId, (secret) async {
                   if (!context.mounted) return;
+                  if (await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') != passwordPeerId) return;
                   gFFI.login(osUsernameController?.text.trim() ?? '',
                     osPasswordController?.text ?? '', sessionId, secret, false);
                   close();
                   dialogManager.showLoading(translate('Logging in...'), onCancel: closeConnection);
-                }),
+                }, session: sessionId.toString()),
               )),
+            rememberWidget(translate('Automatically use password from server'), automaticServerPassword,
+              (value) async {
+                if (value == null) return;
+                final saved = await rdgenDevicePasswords.setAutomatic(passwordPeerId, value);
+                if (!context.mounted) return;
+                if (saved) {
+                  setState(() => automaticServerPassword = value);
+                } else {
+                  showToast(translate('Could not save automatic connection preference'));
+                }
+              }),
+            Text(translate('For this device under your account on this computer.'),
+              style: Theme.of(context).textTheme.bodySmall),
+            Text(translate('After confirmation expires, your account password will be required.'),
+              style: Theme.of(context).textTheme.bodySmall),
+            const Divider(height: 24),
+          ],
           if (policy.canSave) ...[
             rememberWidget(translate(hasServerPassword
                 ? 'Replace saved password on server' : 'Save password on server'), saveOnServer,
@@ -224,8 +244,28 @@ def _apply_password_policy(root):
           ],""")
     patch(dialog, "          descWidget(translate('verify_rustdesk_password_tip')),",
           "          descWidget(translate('Enter device password')),")
+    text = dialog.read_text(encoding='utf-8')
+    start = text.index('_connectDialog(\n  SessionID sessionId,')
+    end = text.index('\nvoid showWaitUacDialog(', start)
+    tail = text[start:end]
+    hook = '  dialogManager.dismissAll();\n  dialogManager.show((setState, close, context) {'
+    if tail.count(hook) != 1: raise ValueError('Incompatible automatic password dialog')
+    tail = tail.replace(hook, """  dialogManager.dismissAll();
+  final automaticContext = Get.context;
+  if (isDesktop && passwordController != null && osUsernameController == null &&
+      automaticContext != null && automaticContext.mounted) {
+    final submitted = await rdgenDevicePasswords.automaticLogin(
+      automaticContext, passwordPeerId, sessionId.toString(), (secret) async {
+        if (await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') != passwordPeerId) return;
+        gFFI.login('', '', sessionId, secret, false);
+        dialogManager.showLoading(translate('Logging in...'), onCancel: closeConnection);
+      });
+    if (submitted) return;
+  }
+  dialogManager.show((setState, close, context) {""", 1)
+    dialog.write_text(text[:start] + tail + text[end:], encoding='utf-8')
     patch(dialog, 'void clientClose(SessionID sessionId, FFI ffi) async {',
-          'void clientClose(SessionID sessionId, FFI ffi) async {\n  rdgenDevicePasswords.discardSave(sessionId.toString());')
+          'void clientClose(SessionID sessionId, FFI ffi) async {\n  rdgenDevicePasswords.closeSession(sessionId.toString());')
     model = root/'flutter/lib/models/model.dart'
     text = model.read_text(encoding='utf-8')
     model.write_text("import 'rdgen_device_password.dart';\n" + text, encoding='utf-8')
