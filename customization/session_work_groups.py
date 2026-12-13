@@ -159,6 +159,8 @@ def apply(root, desktop=True):
         'Add organization': 'Добавить организацию',
         'Copy ID': 'Копировать ID',
         "Save password on server": "Сохранить пароль на сервере",
+        "Enter your account password": "Введите пароль от аккаунта",
+        "Enter device password": "Введите пароль устройства",
         "Device password saved on server": "Пароль устройства сохранён на сервере",
         "Next time, your account password will be enough to access this device.": "Для последующего доступа к устройству не понадобится вводить пароль устройства — достаточно пароля вашей учётной записи.",
         "Connect using saved device password": "Подключиться с сохранённым паролем",

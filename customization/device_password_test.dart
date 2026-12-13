@@ -88,6 +88,56 @@ void main() {
     matcher.expect(writes, 1);
   });
   testWidgets(
+      'Inline account password confirms a server save without another dialog',
+      (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+      context = c;
+      return const Scaffold();
+    })));
+    final options = <String, String>{'access_token': 'token'};
+    final policies = RdgenPasswordPolicies(
+        getOption: (key) => options[key] ?? '',
+        setOption: (key, value) async { options[key] = value; },
+        currentServer: () async => 'https://console.test',
+        clientFactory: () => MockClient((_) async => http.Response(
+            '{"version":1,"is_owned":false,"can_save":true,"can_reveal":true}', 200)));
+    await policies.acceptCapabilities(
+        'token', 'https://console.test', {'version': 1, 'policy_version': 1});
+    final requests = <http.Request>[];
+    final model = RdgenDevicePasswords(
+        policies: policies,
+        currentToken: () => 'token',
+        currentServer: () async => 'https://console.test',
+        requestOverride: (request) async {
+          requests.add(request);
+          if (request.url.path.endsWith('/password-confirmations')) {
+            matcher.expect(jsonDecode(request.body),
+                {'method': 'password', 'password': ' account secret '});
+            return http.Response(jsonEncode({
+              'grant': 'confirmed',
+              'expires_in': 300,
+              'expires_at': DateTime.now().toUtc().add(const Duration(minutes: 5)).toIso8601String(),
+            }), 200);
+          }
+          matcher.expect(jsonDecode(request.body), {'password': 'device secret'});
+          if (request.headers['X-StatusDesk-Password-Grant'] != 'confirmed') {
+            return http.Response(
+                '{"error":{"code":"confirmation_required","methods":["password","oidc"]}}', 428);
+          }
+          return http.Response('{"saved":true}', 200);
+        });
+    await model.queueSave('session', '123', 'device secret', true,
+        accountPassword: ' account secret ');
+    matcher.expect(requests, isEmpty);
+    await model.completeSave(context, 'session');
+    matcher.expect(requests.length, 3);
+    matcher.expect(find.byType(AlertDialog), findsNothing);
+    matcher.expect(find.byType(SimpleDialog), findsNothing);
+    await model.completeSave(context, 'session');
+    matcher.expect(requests.length, 3);
+  });
+  testWidgets(
       'Key connects with the exact secret and never writes to the clipboard',
       (tester) async {
     var connects = 0;

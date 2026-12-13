@@ -115,11 +115,19 @@ def _apply_password_policy(root):
   final policy = passwordController == null || passwordPeerId.isEmpty
       ? const RdgenPasswordPolicy() : await rdgenPasswordPolicies.load(passwordPeerId);
   var saveOnServer = false;
+  var accountPassword = '';
+  var accountPasswordMissing = false;
   var rememberPassword = false;""")
     patch(dialog, "  if (passwordController != null) {\n    rememberPassword =", "  if (passwordController != null && policy.owned) {\n    rememberPassword =")
     patch(dialog, '    submit() {\n      if (osUsernameController != null)', '    submit() async {\n      if (osUsernameController != null)')
     patch(dialog, "      final password = passwordController?.text.trim() ?? '';", "      final password = passwordController?.text ?? '';")
-    patch(dialog, '      gFFI.login(\n', """      await rdgenDevicePasswords.queueSave(sessionId.toString(), passwordPeerId, password, saveOnServer);
+    patch(dialog, '      gFFI.login(\n', """      if (saveOnServer && accountPassword.isEmpty) {
+        setState(() => accountPasswordMissing = true);
+        return;
+      }
+      await rdgenDevicePasswords.queueSave(sessionId.toString(), passwordPeerId, password, saveOnServer,
+        accountPassword: saveOnServer ? accountPassword : null);
+      accountPassword = '';
       gFFI.login(
 """)
     patch(dialog, '        rememberPassword,\n      );', '        policy.owned && rememberPassword,\n      );')
@@ -131,10 +139,32 @@ def _apply_password_policy(root):
     patch(dialog, anchor, anchor + """
           if (policy.canSave) ...[
             rememberWidget(translate('Save password on server'), saveOnServer,
-              (v) { if (v != null) setState(() => saveOnServer = v); }),
+              (v) { if (v != null) setState(() {
+                saveOnServer = v;
+                accountPasswordMissing = false;
+                if (!v) accountPassword = '';
+              }); }),
+            if (saveOnServer)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TextField(
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: translate('Enter your account password'),
+                    errorText: accountPasswordMissing ? translate('Enter your account password') : null),
+                  onChanged: (value) {
+                    accountPassword = value;
+                    if (accountPasswordMissing) setState(() => accountPasswordMissing = false);
+                  },
+                  onSubmitted: (_) => submit(),
+                )),
             Text(translate('Next time, your account password will be enough to access this device.'),
               style: Theme.of(context).textTheme.bodySmall),
           ],""")
+    patch(dialog, "          descWidget(translate('verify_rustdesk_password_tip')),",
+          "          descWidget(translate('Enter device password')),")
     patch(dialog, 'void clientClose(SessionID sessionId, FFI ffi) async {',
           'void clientClose(SessionID sessionId, FFI ffi) async {\n  rdgenDevicePasswords.discardSave(sessionId.toString());')
     model = root/'flutter/lib/models/model.dart'

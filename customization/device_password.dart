@@ -45,7 +45,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
             (() => bind.mainGetLocalOption(key: 'access_token')),
         currentServer = currentServer ?? (() => bind.mainGetApiServer());
   final Map<String, Map<String, dynamic>> _devices = {};
-  final Map<String, ({String id, String password, String token, String server})>
+  final Map<String, ({String id, String password, String token, String server, String? accountPassword})>
       _pendingSaves = {};
   String _token = '', _server = '';
   String? _grant;
@@ -145,13 +145,15 @@ class RdgenDevicePasswords extends ChangeNotifier {
       });
 
   Future<void> queueSave(
-      String session, String id, String password, bool save) async {
+      String session, String id, String password, bool save,
+      {String? accountPassword}) async {
     _pendingSaves.remove(session);
     if (!save) return;
     final token = currentToken(), server = await currentServer();
     if (token.isNotEmpty)
       _pendingSaves[session] =
-          (id: id, password: password, token: token, server: server);
+          (id: id, password: password, token: token, server: server,
+            accountPassword: accountPassword);
   }
 
   void discardSave(String session) => _pendingSaves.remove(session);
@@ -169,7 +171,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
       _token = pending.token;
       _server = pending.server;
     }
-    await _use(context, pending.id, (_) async {}, saving: pending.password);
+    await _use(context, pending.id, (_) async {}, saving: pending.password,
+        accountPassword: pending.accountPassword);
   }
 
   // Retained for a possible future clipboard action. The key starts a connection.
@@ -182,7 +185,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
 
   Future<void> _use(
       BuildContext context, String id, Future<void> Function(String) consume,
-      {bool requiresClipboard = false, String? saving}) async {
+      {bool requiresClipboard = false, String? saving, String? accountPassword}) async {
     if (_busy || (saving == null && !has(id))) return;
     if (saving == null && !reveal) {
       _busy = true;
@@ -299,7 +302,9 @@ class RdgenDevicePasswords extends ChangeNotifier {
         if (!context.mounted || methods is! List)
           throw StateError('unavailable');
         String? method;
-        if (methods.length == 1) {
+        if (accountPassword != null && methods.contains('password')) {
+          method = 'password';
+        } else if (methods.length == 1) {
           method = methods.first as String;
         } else {
           method = await showDialog<String>(
@@ -321,7 +326,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
         http.Response confirmation;
         if (method == 'password') {
           if (!context.mounted) return;
-          final password = await _askPassword(context);
+          final password = accountPassword ?? await _askPassword(context);
           if (password == null) return;
           confirmation = await post('password-confirmations',
               {'method': 'password', 'password': password});
@@ -517,7 +522,9 @@ class RdgenPasswordKey extends StatelessWidget {
         if (!isDesktop || !model.has(id)) return const SizedBox.shrink();
         return GestureDetector(
             onDoubleTap: () => model.connectDevice(context, id),
-            child: SizedBox(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: SizedBox(
                 width: 22,
                 height: 16,
                 child: IconButton(
@@ -533,7 +540,7 @@ class RdgenPasswordKey extends StatelessWidget {
                         : 'Password saved · Permission required'),
                     onPressed: () => model.connectDevice(context, id),
                     icon: const CustomPaint(
-                        size: Size(16, 16), painter: _PasswordKeyPainter()))));
+                        size: Size(16, 16), painter: _PasswordKeyPainter())))));
       });
 }
 
@@ -542,19 +549,24 @@ class _PasswordKeyPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFFD29922)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawCircle(const Offset(4.5, 8), 2.75, paint);
+      ..color = const Color(0xFFD29922);
     canvas.drawPath(
         Path()
-          ..moveTo(7.25, 8)
-          ..lineTo(14.25, 8)
-          ..lineTo(14.25, 10.5)
-          ..moveTo(11.25, 8)
-          ..lineTo(11.25, 10),
+          ..fillType = PathFillType.evenOdd
+          ..moveTo(10.85, 1.1)
+          ..arcToPoint(const Offset(6.99, 6.78), radius: const Radius.circular(4.15), clockwise: false)
+          ..lineTo(1.2, 12.57)
+          ..lineTo(1.2, 14.8)
+          ..lineTo(3.8, 14.8)
+          ..lineTo(4.35, 14.25)
+          ..lineTo(4.35, 12.7)
+          ..lineTo(6.05, 12.7)
+          ..lineTo(6.05, 11)
+          ..lineTo(7.75, 11)
+          ..lineTo(9.74, 9.01)
+          ..arcToPoint(const Offset(10.85, 1.1), radius: const Radius.circular(4.15), largeArc: true, clockwise: false)
+          ..close()
+          ..addOval(const Rect.fromLTWH(10.3, 3.25, 2.7, 2.7)),
         paint);
   }
 
