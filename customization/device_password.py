@@ -145,10 +145,12 @@ def _apply_password_policy(root):
     dialog = root/'flutter/lib/common/widgets/dialog.dart'
     text = dialog.read_text(encoding='utf-8')
     dialog.write_text("import '../../models/rdgen_device_password.dart';\nimport '../../models/rdgen_device_password_policy.dart';\n" + text, encoding='utf-8')
-    patch(dialog, "  var rememberPassword = false;", """  final passwordPeerId = await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') ?? '';
+    patch(dialog, "  var rememberPassword = false;", """  rdgenDevicePasswords.beginPasswordChallenge(sessionId.toString());
+  final passwordPeerId = await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') ?? '';
   final policy = passwordController == null || passwordPeerId.isEmpty
       ? const RdgenPasswordPolicy() : await rdgenPasswordPolicies.load(passwordPeerId);
   if (passwordController != null) await rdgenDevicePasswords.prepareDevice(passwordPeerId, policy);
+  if (rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
   final hasServerPassword = rdgenDevicePasswords.has(passwordPeerId);
   var automaticServerPassword = await rdgenDevicePasswords.automaticEnabled(passwordPeerId);
   var saveOnServer = false;
@@ -269,6 +271,7 @@ def _apply_password_policy(root):
       }, onCancelled: closeConnection);
     if (handled) return;
   }
+  if (rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
   dialogManager.show((setState, close, context) {""", 1)
     dialog.write_text(text[:start] + tail + text[end:], encoding='utf-8')
     patch(dialog, 'void clientClose(SessionID sessionId, FFI ffi) async {',
@@ -277,11 +280,14 @@ def _apply_password_policy(root):
     text = model.read_text(encoding='utf-8')
     model.write_text("import 'rdgen_device_password.dart';\n" + text, encoding='utf-8')
     patch(model, "    if (type == 're-input-password') {", "    if (type == 're-input-password') {\n      rdgenDevicePasswords.discardSave(sessionId.toString());")
-    patch(model, '      await bind.sessionClose(sessionId: sessionId);', '      rdgenDevicePasswords.discardSave(sessionId.toString());\n      await bind.sessionClose(sessionId: sessionId);')
+    patch(model, '      await bind.sessionClose(sessionId: sessionId);', '      rdgenDevicePasswords.closeSession(sessionId.toString());\n      await bind.sessionClose(sessionId: sessionId);')
     patch(model, '  handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {',
         """  handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {
-    if (!isCache && Get.context != null) {
-      unawaited(rdgenDevicePasswords.completeSave(Get.context!, sessionId.toString()));
+    if (!isCache) {
+      await rdgenDevicePasswords.sessionAuthenticated(sessionId.toString());
+      if (Get.context != null) {
+        unawaited(rdgenDevicePasswords.completeSave(Get.context!, sessionId.toString()));
+      }
     }""")
     client = root/'src/client.rs'
     if not client.exists(): return

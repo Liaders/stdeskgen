@@ -15,6 +15,13 @@ import 'rdgen_password_clipboard_stub.dart'
 
 final rdgenDevicePasswords = RdgenDevicePasswords();
 
+class _SessionPasswordFlow {
+  final ended = Completer<void>();
+  final settled = Completer<void>();
+  bool get stopped => ended.isCompleted;
+  void stop() { if (!stopped) ended.complete(); }
+}
+
 class RdgenDevicePasswords extends ChangeNotifier {
   final http.Client Function() clientFactory;
   final RdgenPasswordPolicies policies;
@@ -64,9 +71,13 @@ class RdgenDevicePasswords extends ChangeNotifier {
   bool _rememberedDay = false;
   final Set<String> _automaticAttempts = {};
   final Set<String> _serverPasswordAttempts = {};
+  final Map<String, _SessionPasswordFlow> _sessionFlows = {};
+  final Set<String> _finishedChallenges = {};
   bool get hasRememberedConfirmation => authorized && _rememberedDay &&
       _grant != null && _expires != null && DateTime.now().isBefore(_expires!);
   void reset() {
+    for (final flow in _sessionFlows.values) { flow.stop(); }
+    _finishedChallenges.clear();
     if (_token.isNotEmpty) unawaited(_sharedGrant('clear', token: _token, server: _server,
       grant: _grant));
     _generation++;
@@ -263,7 +274,21 @@ class RdgenDevicePasswords extends ChangeNotifier {
 
   bool serverPasswordAttempted(String session) => _serverPasswordAttempts.contains(session);
 
+  void beginPasswordChallenge(String session) => _finishedChallenges.remove(session);
+  bool passwordChallengeFinished(String session) => _finishedChallenges.contains(session);
+
+  Future<void> sessionAuthenticated(String session) async {
+    _finishedChallenges.add(session);
+    final flow = _sessionFlows[session];
+    if (flow != null) {
+      flow.stop();
+      await flow.settled.future;
+    }
+  }
+
   void closeSession(String session) {
+    _finishedChallenges.add(session);
+    _sessionFlows[session]?.stop();
     discardSave(session);
     _automaticAttempts.remove(session);
     _serverPasswordAttempts.remove(session);
@@ -277,7 +302,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
         _serverPasswordAttempts.add(session);
       }
       await login(password);
-    }, onCancelled: onCancelled);
+    }, onCancelled: onCancelled, session: session);
 
   Future<bool> automaticLogin(BuildContext context, String id, String session,
       Future<void> Function(String) login, {VoidCallback? onCancelled}) async {
@@ -295,7 +320,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
       onCancelled?.call();
     });
     // Both login and explicit cancellation finish the automatic flow.
-    return submitted || cancelled;
+    return submitted || cancelled || passwordChallengeFinished(session);
   }
 
   Future<void> deleteAllPasswords(BuildContext context) async {
@@ -389,7 +414,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
         rememberSupported: policy.rememberUntilEndOfDay);
   }
 
-  // Retained for a possible future clipboard action. The key starts a connection.
+  // Retained for a possible future clipboard action.
   Future<void> copy(BuildContext context, String id) =>
       _use(context, id, (password) async {
         if (!await writePassword(password))
@@ -401,7 +426,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
       BuildContext context, String id, Future<void> Function(String) consume,
       {bool requiresClipboard = false, String? saving, String? accountPassword,
        bool rememberDay = false, bool? rememberSupported, bool deleteAll = false,
-       VoidCallback? onCancelled}) async {
+       VoidCallback? onCancelled, String? session}) async {
+    if (session != null && passwordChallengeFinished(session)) return;
     if (_busy || (deleteAll ? !authorized || !canDeleteAll : saving == null && !has(id))) return;
     if (!deleteAll && saving == null && !reveal) {
       _busy = true;
@@ -427,10 +453,31 @@ class RdgenDevicePasswords extends ChangeNotifier {
     final base = Uri.parse(server);
     final client = clientFactory();
     bool cancelled = false;
+    final flow = session == null ? null : _SessionPasswordFlow();
+    if (session != null) _sessionFlows[session] = flow!;
+
+    Future<T> active<T>(Future<T> future) => flow == null ? future : Future.any<T>([
+      future,
+      flow.ended.future.then<T>((_) => throw StateError('session_finished')),
+    ]);
+
+    Future<T?> prompt<T>(WidgetBuilder builder, {bool barrierDismissible = true}) async {
+      if (flow?.stopped == true) throw StateError('session_finished');
+      final navigator = Navigator.of(context, rootNavigator: true);
+      final route = DialogRoute<T>(
+        context: context, builder: builder, barrierDismissible: barrierDismissible);
+      try {
+        return await active(navigator.push(route));
+      } finally {
+        if (flow?.stopped == true && navigator.mounted && route.isActive) {
+          navigator.removeRoute(route);
+        }
+      }
+    }
     Future<http.Response> post(String route, Map<String, dynamic> body,
         {bool grant = false}) async {
       if (!await current(token, server) ||
-          cancelled ||
+          cancelled || flow?.stopped == true ||
           generation != _generation) throw StateError('cancelled');
       if (_retryAt != null && DateTime.now().isBefore(_retryAt!))
         throw StateError('rate_limited');
@@ -454,13 +501,13 @@ class RdgenDevicePasswords extends ChangeNotifier {
         request.headers['X-StatusDesk-Password-Grant'] = _grant!;
       }
       request.body = jsonEncode(body);
-      final response = await (requestOverride != null
+      final response = await active((requestOverride != null
               ? requestOverride!(request)
               : (() async =>
                   http.Response.fromStream(await client.send(request)))())
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 15)));
       if (!await current(token, server) ||
-          cancelled ||
+          cancelled || flow?.stopped == true ||
           generation != _generation) throw StateError('cancelled');
       if (response.statusCode == 401) {
         final rejectedGrant = request.headers['X-StatusDesk-Password-Grant'];
@@ -529,9 +576,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
         } else if (methods.length == 1) {
           method = methods.first as String;
         } else {
-          method = await showDialog<String>(
-              context: context,
-              builder: (c) => SimpleDialog(
+          method = await prompt<String>(
+              (c) => SimpleDialog(
                       title: Text(translate('Confirm your identity')),
                       children: [
                         if (methods.contains('password'))
@@ -554,8 +600,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
           if (!context.mounted) return;
           String? password = accountPassword;
           if (password == null) {
-            final entered = await showDialog<({String password, bool rememberDay})>(
-                context: context, builder: (_) => _PasswordPrompt(canRemember: canRemember));
+            final entered = await prompt<({String password, bool rememberDay})>(
+                (_) => _PasswordPrompt(canRemember: canRemember));
             if (entered == null) {
               onCancelled?.call();
               return;
@@ -586,10 +632,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
           http.Response? completed;
           final cancellation = Completer<void>();
           BuildContext? confirmationContext;
-          final polling = showDialog<void>(
-              context: context,
-              barrierDismissible: false,
-              builder: (c) {
+          final polling = prompt<void>(
+              (c) {
                 confirmationContext = c;
                 return PopScope(
                     canPop: false,
@@ -609,6 +653,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
                               },
                               child: Text(translate('Cancel')))
                         ]));
+              }, barrierDismissible: false).catchError((Object error) {
+                if (flow?.stopped != true) throw error;
               });
           try {
             if (!await launchUrl(url, mode: LaunchMode.externalApplication))
@@ -616,11 +662,11 @@ class RdgenDevicePasswords extends ChangeNotifier {
             while (!cancelled && DateTime.now().isBefore(deadline)) {
               final remaining = deadline.difference(DateTime.now());
               final interval = Duration(seconds: delay);
-              await Future.any<void>([
+              await active(Future.any<void>([
                 Future<void>.delayed(
                     interval < remaining ? interval : remaining),
                 cancellation.future,
-              ]);
+              ]));
               if (cancelled || !DateTime.now().isBefore(deadline)) break;
               final poll = await post('password-confirmations/oidc/result',
                   {'challenge_id': data['challenge_id']});
@@ -637,7 +683,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
               delay = (decode(poll)['poll_after'] as int? ?? 2).clamp(1, 30);
             }
           } finally {
-            if (!cancelled && confirmationContext?.mounted == true)
+            if (!cancelled && confirmationContext?.mounted == true &&
+                ModalRoute.of(confirmationContext!)?.isCurrent == true)
               Navigator.of(confirmationContext!).pop();
             await polling;
           }
@@ -693,7 +740,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
           generation != _generation) return;
       await consume(password);
     } catch (failure) {
-      if (!cancelled &&
+      if (!cancelled && flow?.stopped != true &&
           generation == _generation &&
           await current(token, server)) {
         final code = failure is StateError ? failure.message : 'unavailable';
@@ -724,6 +771,11 @@ class RdgenDevicePasswords extends ChangeNotifier {
     } finally {
       client.close();
       _busy = false;
+      if (session != null && identical(_sessionFlows[session], flow)) {
+        _sessionFlows.remove(session);
+      }
+      flow?.stop();
+      if (flow != null && !flow.settled.isCompleted) flow.settled.complete();
     }
   }
 }

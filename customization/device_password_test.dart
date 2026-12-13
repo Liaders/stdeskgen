@@ -11,6 +11,62 @@ import '../lib/models/rdgen_device_password.dart';
 import '../lib/models/rdgen_password_grants.dart';
 
 void main() {
+  testWidgets('Remote acceptance dismisses identity prompts and stops late server-password login',
+      (tester) async {
+    for (final showPrompt in [true, false]) {
+      late BuildContext context;
+      await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+        context = c;
+        return const Scaffold();
+      })));
+      final options = <String, String>{
+        'access_token': 'token', 'user_info': '{"name":"operator"}',
+      };
+      final policies = RdgenPasswordPolicies(
+        getOption: (key) => options[key] ?? '',
+        setOption: (key, value) async { options[key] = value; },
+        currentServer: () async => 'https://console.test');
+      final pending = Completer<http.Response>();
+      var requests = 0, logins = 0, disconnects = 0;
+      final model = RdgenDevicePasswords(
+        policies: policies, currentToken: () => 'token',
+        currentServer: () async => 'https://console.test',
+        requestOverride: (_) async {
+          requests++;
+          return showPrompt
+              ? http.Response('{"error":{"code":"confirmation_required","methods":["password"]}}', 428)
+              : pending.future;
+        });
+      model.accept('token', 'https://console.test', [{
+        'device_passwords': {'version': 1, 'can_see_presence': true, 'can_reveal': true},
+        'data': [{'id': '123', 'has_saved_password': true}],
+      }]);
+      await model.setAutomatic('123', true);
+      model.beginPasswordChallenge('session');
+      final attempt = model.automaticLogin(context, '123', 'session',
+        (_) async { logins++; }, onCancelled: () { disconnects++; });
+      await tester.pumpAndSettle();
+      if (showPrompt) matcher.expect(find.text('Confirm your identity'), findsOneWidget);
+      await model.sessionAuthenticated('other-session');
+      if (showPrompt) matcher.expect(find.text('Confirm your identity'), findsOneWidget);
+      final accepted = model.sessionAuthenticated('session');
+      await tester.pumpAndSettle();
+      await accepted;
+      matcher.expect(await attempt, isTrue);
+      matcher.expect(find.byType(AlertDialog), findsNothing);
+      if (!showPrompt) {
+        pending.complete(http.Response('{"password":"late secret"}', 200));
+        await tester.pumpAndSettle();
+      }
+      matcher.expect(requests, 1);
+      matcher.expect(logins, 0);
+      matcher.expect(disconnects, 0);
+      matcher.expect(model.passwordChallengeFinished('session'), isTrue);
+      model.beginPasswordChallenge('session');
+      matcher.expect(model.passwordChallengeFinished('session'), isFalse);
+    }
+  });
+
   testWidgets('End-of-day confirmation is shared by independent client windows',
       (tester) async {
     late BuildContext context;
