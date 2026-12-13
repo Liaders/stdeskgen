@@ -12,7 +12,15 @@ class RdgenOrganizationData {
   final loading = false.obs;
   final error = ''.obs;
   final _rows = <WorkOrganization>[].obs;
+  final _byPeer = <String, Set<int>>{}.obs;
+  final _byGroup = <int, WorkOrganization>{};
   final _supported = false.obs;
+  void _replaceGroups(List<WorkOrganization> rows) {
+    _byGroup..clear()..addEntries(rows.where((g) => g.id != null)
+        .map((g) => MapEntry(g.id!, g)));
+    _rows.assignAll(rows);
+    _byPeer.value = indexDeviceOrganizations(rows);
+  }
   final _refresh = RdgenGroupRefresh();
   String? _token;
   late final Worker _accountWorker;
@@ -26,7 +34,7 @@ class RdgenOrganizationData {
   }
 
   void reset() {
-    _rows.clear();
+    _replaceGroups([]);
     _supported.value = false;
     _token = null;
     _refresh.catalogAt = null;
@@ -45,16 +53,18 @@ class RdgenOrganizationData {
   }
 
   String? deviceOrganizationLabel(String id, String primaryGroup) {
-    final matches = groups.where((g) => g.peerIds.contains(id)).toList();
-    if (matches.length > 1) return translate('Several organizations');
-    if (matches.length == 1) return matches.single.name;
-    if (primaryGroup.trim().isNotEmpty) return primaryGroup;
-    return isConfirmedUngrouped(id, primaryGroup) ? translate('No organization') : null;
+    if (_supported.value && _token == bind.mainGetLocalOption(key: 'access_token')) {
+      final ids = _byPeer[id];
+      if (ids != null && ids.length > 1) return translate('Several organizations');
+      if (ids != null && ids.isNotEmpty) return _byGroup[ids.first]?.name;
+      if (primaryGroup.trim().isEmpty) return translate('No organization');
+    }
+    return primaryGroup.trim().isEmpty ? null : primaryGroup;
   }
 
   bool isConfirmedUngrouped(String id, String primaryGroup) =>
       _supported.value && _token == bind.mainGetLocalOption(key: 'access_token') &&
-      primaryGroup.trim().isEmpty && !_rows.any((group) => group.peerIds.contains(id));
+      primaryGroup.trim().isEmpty && !_byPeer.containsKey(id);
 
   bool _authorized(String token) => gFFI.userModel.isLogin &&
       token == bind.mainGetLocalOption(key: 'access_token');
@@ -70,7 +80,7 @@ class RdgenOrganizationData {
     final rows = readWorkOrganizationCache(value);
     if (rows == null) return;
     _token = token;
-    _rows.assignAll(rows);
+    _replaceGroups(rows);
     _supported.value = true;
     // Deliberately leave freshness unset: refresh the snapshot in the background.
   }
@@ -93,7 +103,7 @@ class RdgenOrganizationData {
           }, () => _authorized(token));
         if (!_authorized(token) || base.toString() != await bind.mainGetApiServer()) return;
         _token = token;
-        _rows.assignAll(rows ?? []);
+        _replaceGroups(rows ?? []);
         _supported.value = rows != null;
         _refresh.catalogAt = DateTime.now();
         error.value = '';
@@ -132,19 +142,26 @@ class RdgenOrganizationData {
     }
     final bindings = WorkGroupSession.choices(data);
     final byId = {for (final group in bindings) group['id'] as int: group};
-    _rows.assignAll(_rows.map((group) {
-      final binding = byId[group.id];
-      final ids = Set<String>.from(group.peerIds);
-      if (binding != null) { ids.add(id); } else { ids.remove(id); }
-      return WorkOrganization(group.id, binding?['name'] as String? ?? group.name, ids);
-    }).toList());
-    for (final group in bindings) {
-      if (!_rows.any((row) => row.id == group['id'])) {
-        _rows.add(WorkOrganization(group['id'] as int, group['name'] as String, {id}));
-      }
+    final previous = _byPeer[id] ?? const <int>{};
+    var changed = false;
+    for (final key in {...previous, ...byId.keys}) {
+      final group = _byGroup[key];
+      final attached = byId.containsKey(key);
+      final name = byId[key]?['name'] as String? ?? group?.name;
+      if (name == null || (group != null && group.name == name &&
+          group.peerIds.contains(id) == attached)) continue;
+      final peers = {...?group?.peerIds};
+      if (attached) { peers.add(id); } else { peers.remove(id); }
+      _byGroup[key] = WorkOrganization(key, name, peers);
+      changed = true;
     }
-    _rows.sort((a,b) => a.name.compareTo(b.name));
-    _rows.refresh();
+    if (changed) {
+      final rows = _byGroup.values.toList()..sort((a,b) => a.name.compareTo(b.name));
+      _rows.assignAll(rows);
+      if (byId.isEmpty) { _byPeer.remove(id); } else { _byPeer[id] = byId.keys.toSet(); }
+      // A renamed group can affect the label of other members, too.
+      _byPeer.refresh();
+    }
   }
 
   Future<String?> readAlias(String id) async {

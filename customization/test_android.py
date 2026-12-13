@@ -18,8 +18,16 @@ class AndroidSourceTests(unittest.TestCase):
     def original(self,name):
         source=Path(__file__).resolve().parents[2]/'rustdesk'
         if name=='libs/hbb_common/src/config.rs':
-            if (source/name).exists():return (source/name).read_bytes()
-            return (Path(__file__).resolve().parents[1]/'.desktop/audit/hbb-config-1.5.0.rs').read_bytes()
+            ref = os.environ.get('RUSTDESK_TEST_REF', 'HEAD')
+            entry = subprocess.check_output(['git', '-c', f'safe.directory={source.as_posix()}',
+                '-C', str(source), 'ls-tree', ref, 'libs/hbb_common']).split()
+            revision = entry[2].decode('ascii')
+            submodule = source/'libs/hbb_common'
+            if (submodule/'.git').exists():
+                return subprocess.check_output(['git', '-c', f'safe.directory={submodule.as_posix()}',
+                    '-C', str(submodule), 'show', revision+':src/config.rs'])
+            fixture = Path(__file__).resolve().parents[1]/'.desktop/audit'/f'hbb-config-{revision}.rs'
+            return fixture.read_bytes()
         return subprocess.check_output(['git','-c',f'safe.directory={source.as_posix()}','-C',str(source),'show',os.environ.get('RUSTDESK_TEST_REF','HEAD')+':'+name])
 
     def test_android_embeds_server_service_config_package_and_branding(self):
@@ -61,6 +69,10 @@ class AndroidSourceTests(unittest.TestCase):
             common=(root/'flutter/lib/common.dart').read_text(encoding='utf-8')
             self.assertIn('accent = Color(0xFFEF7F1A)',common)
             self.assertIn('if (isAndroid || bind.mainGetBuildinOption',common)
+            dialog = (root/'flutter/lib/common/widgets/dialog.dart').read_text(encoding='utf-8')
+            closing = dialog.split('void clientClose(', 1)[1].split('\n}', 1)[0]
+            self.assertIn('rdgenOrganization.needsReminder', closing)
+            self.assertNotIn('rdgenDevicePasswords.closeSession', closing)
             settings=(root/'flutter/lib/mobile/pages/settings_page.dart').read_text(encoding='utf-8')
             self.assertNotIn('rustdesk.com',settings)
             self.assertIn('https://status16.ru/',settings)

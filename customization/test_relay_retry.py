@@ -48,7 +48,10 @@ class RelayRetryTests(unittest.TestCase):
             self.assertIn('if (rememberRelay) {', dialog)
             self.assertIn('await bind.mainSetPeerOption(id: peerId,', dialog)
             self.assertIn('value: bool2option(kOptionForceAlwaysRelay, true)', dialog)
-            original_model = originals['flutter/lib/models/model.dart']
+            auto = model.split('Future<void> _rdgenRememberAutoRelay', 1)[1].split('Future<void> showRelayHintDialog', 1)[0]
+            self.assertIn("key: 'rdgen-auto-relay-until'", auto)
+            self.assertNotIn('kOptionForceAlwaysRelay', auto)
+            self.assertIn('self.peer_relay || recent_relay || Config::is_proxy()', client)
             self.assertIn('_rdgenAutoRelay.begin(text)', dialog)
             self.assertIn('unawaited(_rdgenRememberAutoRelay(peerId))', model)
             self.assertIn('if (!forceRelay) _rdgenAutoRelay.reset();', model)

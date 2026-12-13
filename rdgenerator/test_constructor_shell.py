@@ -51,7 +51,7 @@ class ConstructorShellTests(SimpleTestCase):
             invalid={**self.data(),'exename':''}
             self.assertEqual(client.post('/generator',invalid,**headers).status_code,400)
             with patch('rdgenerator.batch_build.build_all',return_value=[{'success':True,'platform':'windows'},{'success':False,'platform':'macos','error':'Unavailable'}]):
-                response=client.post('/generator',{**self.data(),'build_scope':'all'},**headers)
+                response=client.post('/generator',{**self.data(),'version':'1.5.3','build_scope':'all'},**headers)
                 self.assertFalse(response.json()['success'])
                 self.assertEqual(len(response.json()['builds']),2)
             self.assertEqual(Client(enforce_csrf_checks=True).post('/generator',self.data(),**headers).status_code,403)

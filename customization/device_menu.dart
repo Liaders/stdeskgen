@@ -17,21 +17,8 @@ String rdgenCardName(String id, String hostname, String alias, {required bool ad
 }
 
 String rdgenServerDeviceName(String id, String hostname) {
-  // Observe the existing list so server-edit notifications rebuild every tab.
-  final accessible = gFFI.groupModel.peers.where((peer) => peer.id == id).toList();
-  if (isAndroid && accessible.isNotEmpty) {
-    final alias = accessible.first.alias.trim();
-    return alias.isNotEmpty ? alias : hostname.isEmpty ? id : hostname;
-  }
-  try {
-    final token = bind.mainGetLocalOption(key: 'access_token');
-    final data = jsonDecode(bind.mainGetLocalOption(key: 'rdgen-session-title-peers-v1'));
-    if (token.isNotEmpty && data['access_token'] == token) {
-      final alias = data['peers']?[id]?['alias'];
-      if (alias is String) return alias.trim().isNotEmpty ? alias.trim() : hostname.isEmpty ? id : hostname;
-    }
-  } catch (_) { /* No authenticated server snapshot yet. */ }
-  if (accessible.isNotEmpty && accessible.first.alias.trim().isNotEmpty) return accessible.first.alias.trim();
+  final alias = gFFI.groupModel.rdgenPeerById(id)?.alias.trim() ?? '';
+  if (alias.isNotEmpty) return alias;
   return hostname.isEmpty ? id : hostname;
 }
 

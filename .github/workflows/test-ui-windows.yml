@@ -12,7 +12,7 @@ env:
   LLVM_VERSION: 15.0.6
   FLUTTER_VERSION: 3.24.5
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
-  VERSION: 1.5.0
+  VERSION: 1.5.3
 jobs:
   test-panels:
     name: Test resizable panels
@@ -24,7 +24,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: rustdesk/rustdesk
-        ref: fada664df7a294d1d1a9ca3e7cd3637069122f17
+        ref: 95cca3f661f635b3cc85c04935fe8d96d8f432ef
         path: rustdesk
     - uses: subosito/flutter-action@v2
       with:
@@ -34,7 +34,8 @@ jobs:
       working-directory: rustdesk
       shell: bash
       run: |
-        python3 ../generator/customization/apply_profile.py --source . --version 1.5.0 --profile ../generator/customization/example.json
+        export ui_profile_b64="$(base64 -w0 ../generator/customization/example.json)"
+        python3 ../generator/customization/prepare_local_source.py --version 1.5.3
         cp ../generator/customization/resizable_panel_test.dart flutter/test/rdgen_resizable_panel_test.dart
         cd flutter
         flutter pub get
@@ -42,7 +43,7 @@ jobs:
   generate-bridge:
     uses: ./.github/workflows/bridge.yml
     with:
-      version: 1.5.0
+      version: 1.5.3
   windows-x64:
     name: Compile customized Windows x64 client
     needs:
@@ -67,17 +68,18 @@ jobs:
       uses: actions/checkout@v4
       with:
         path: generator
-    - name: Checkout pinned RustDesk 1.5.0
+    - name: Checkout pinned RustDesk 1.5.3
       uses: actions/checkout@v4
       with:
         repository: rustdesk/rustdesk
-        ref: fada664df7a294d1d1a9ca3e7cd3637069122f17
+        ref: 95cca3f661f635b3cc85c04935fe8d96d8f432ef
         submodules: recursive
         path: rustdesk
     - name: Validate and apply UI profile
       shell: pwsh
       run: |
-        python ../generator/customization/apply_profile.py --source . --version 1.5.0 --profile ../generator/customization/example.json
+        $env:ui_profile_b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path ../generator/customization/example.json)))
+        python ../generator/customization/prepare_local_source.py --version 1.5.3
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Compile StatusDesk update channel
       shell: python
@@ -243,7 +245,7 @@ jobs:
       run: |
         $summary = @(
           '## Windows x64 UI test build',
-          'RustDesk 1.5.0: fada664df7a294d1d1a9ca3e7cd3637069122f17',
+          'RustDesk 1.5.3: 95cca3f661f635b3cc85c04935fe8d96d8f432ef',
           'Profile: customization/example.json',
           'Unsigned test build. No generator server or signing secrets are required.',
           'Privacy-window helper is not bundled in this initial UI test build.',

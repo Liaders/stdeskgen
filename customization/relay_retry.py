@@ -25,6 +25,10 @@ def apply(root, edits):
     replace('src/client/io_loop.rs',
             '                                    self.handler.msgbox("error", "Connection Error", "Reset by the peer", "");',
             '''                                    self.handler.on_establish_connection_error("Reset by the peer".to_owned());''')
+    replace('src/client.rs', '        self.policy_relay = self.peer_relay || Config::is_proxy();',
+            """        let recent_relay = cfg!(feature = "flutter") && rdgen_relay_retry::relay_preference_active(
+            &self.get_option("rdgen-auto-relay-until"), hbb_common::get_time() as i64 / 1000);
+        self.policy_relay = self.peer_relay || recent_relay || Config::is_proxy();""")
     # Keep relay policy for this session, but don't mark the peer for persistence.
     replace('src/ui_session_interface.rs', '''            // An explicit retry-via-relay is a decision about this peer, not transport
             // necessity: Relay-only ICE for this round like any force-always-relay session,
@@ -78,8 +82,8 @@ def apply(root, edits):
   Future<void> _rdgenRememberAutoRelay(String peerId) async {
     if (!_rdgenAutoRelay.authenticated(relayed: direct == false)) return;
     try {
-      await bind.mainSetPeerOption(id: peerId, key: kOptionForceAlwaysRelay,
-          value: bool2option(kOptionForceAlwaysRelay, true));
+      await bind.mainSetPeerOption(id: peerId, key: 'rdgen-auto-relay-until',
+          value: (DateTime.now().add(const Duration(days: 1)).millisecondsSinceEpoch ~/ 1000).toString());
     } catch (_) {
       debugPrint('Could not remember successful automatic relay retry');
     }

@@ -5,7 +5,7 @@ on:
       version:
         type: choice
         default: '1.5.3'
-        options: ['1.5.1', '1.5.3']
+        options: ['1.5.3']
   workflow_call:
     inputs:
       version:

@@ -36,6 +36,12 @@ class ProductionSourceTests(unittest.TestCase):
                            env=env, cwd=root, check=True)
             subprocess.run([sys.executable, str(tools / 'apply_version.py'), '--source', '.',
                             '--base-version', base, '--display-version', base + '.1'], cwd=root, check=True)
+            connection = (root/'src/server/connection.rs').read_text(encoding='utf-8')
+            self.assertEqual(connection.count('self.rdgen_password_verified = true;'), 1)
+            accepted = connection.index('self.rdgen_password_verified = true;')
+            self.assertIn('if !self.validate_password(', connection[accepted-650:accepted])
+            self.assertIn('if self.rdgen_password_verified && matches!(self.conn_audit_primary_auth,', connection)
+            self.assertIn('self.rdgen_password_verified = false;\n        self.lr = lr.clone();', connection)
             self.check_daily_password(root, tools)
             if base != '1.5.3':
                 return

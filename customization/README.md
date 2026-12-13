@@ -1,14 +1,16 @@
-# UI profile adapter (prototype)
+# StatusDesk client customization
+
+Current platform coverage, the supported build base and server compatibility are documented in [Клиент StatusDesk](CLIENT_SUPPORT_RU.md). Earlier implementation notes below describe their original releases.
 
 Run from rdgen:
 
-    python customization/apply_profile.py --source ../rustdesk --version 1.5.0 --profile customization/example.json --check
+    python customization/apply_profile.py --source ../rustdesk --version 1.5.3 --profile customization/example.json --check
 
-Remove --check to apply to CLEAN RustDesk 1.5.0 sources. Reapplying to modified sources intentionally fails. All inputs and source anchors are checked before any writes. Only 1.5.0 is supported; new versions require explicit adaptation and verification.
+Remove --check to apply to clean RustDesk 1.5.3 sources. Reapplying to modified sources intentionally fails. All inputs and source anchors are checked before any writes. New full clients use the pinned 1.5.3 base.
 
 The example uses purple accent/buttons, text navigation, and 260 logical pixel side panels. Omitted fields preserve upstream behavior. This changes shared Flutter theme/widgets, so mobile/web paths using them also require verification before enabling those build targets.
 
-Integrated into the rdgen form, JSON API, and hosted Windows x64 workflow. Separate local device names are available through device_names: true. Drag resizing is available through resizable_panels: true. Its widget tests run before the Windows x64 test build.
+Integrated into the rdgen form, JSON API, and hosted Windows x64 workflow. The address book uses its native alias for each entry. Drag resizing is available through resizable_panels: true. Its widget tests run before the Windows x64 test build.
 
 Tests (require the sibling rustdesk checkout and git):
 

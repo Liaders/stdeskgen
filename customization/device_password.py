@@ -23,17 +23,30 @@ def apply(root):
         if source.count(old) != 1: raise ValueError('Incompatible shredder settings tab')
         source = source.replace(old, new, 1)
     settings.write_text(source, encoding='utf-8')
-    for name in ['device_password','device_password_policy','password_grants','password_clipboard','password_clipboard_stub']:
+    for name in ['device_password','device_password_policy','password_grants']:
         (root/f'flutter/lib/models/rdgen_{name}.dart').write_text(
             Path(__file__).with_name(name+'.dart').read_text(encoding='utf-8'),encoding='utf-8')
     manager = root/'flutter/lib/utils/multi_window_manager.dart'
     source = manager.read_text(encoding='utf-8')
     anchor = '    DesktopMultiWindow.setMethodHandler(handler);'
     if source.count(anchor) != 1: raise ValueError('Incompatible shared password confirmation handler')
-    source = "import '../models/rdgen_password_grants.dart';\n" + source
-    source = source.replace(anchor, """    rdgenPasswordGrantTransport = (request) =>
-        DesktopMultiWindow.invokeMethod(0, 'rdgen-password-grant', request);
+    source = "import '../models/rdgen_password_grants.dart';\nimport '../models/rdgen_device_password_policy.dart';\nimport '../models/rdgen_device_password.dart';\n" + source
+    source = source.replace(anchor, """    Future<dynamic> askMain(String method, Map<String, dynamic> request) =>
+        DesktopMultiWindow.invokeMethod(kMainWindowId, method, request);
+    rdgenPasswordGrantTransport = (request) => askMain('rdgen-password-grant', request);
+    if (kWindowType != WindowType.Main) {
+      rdgenPasswordPolicies.fromMainWindow = (args) =>
+          askMain('rdgen-device-policy', args);
+    }
     DesktopMultiWindow.setMethodHandler((call, fromWindowId) async {
+      if (call.method == 'rdgen-device-policy' && kWindowType == WindowType.Main) {
+        final policy = await rdgenPasswordPolicies.handleWindowRequest(call.arguments);
+        if (policy is Map && rdgenDevicePasswords.authorized) {
+          rdgenDevicePasswords.applyDevicePresence(call.arguments['id'] as String,
+              RdgenPasswordPolicy.fromMap(policy));
+        }
+        return policy;
+      }
       if (call.method == 'rdgen-password-grant') {
         return rdgenPasswordGrantBroker.handle(call.arguments);
       }
@@ -46,23 +59,6 @@ def apply(root):
     if text.count(anchor)!=1:raise ValueError('Incompatible account reset')
     text=text.replace(anchor,anchor+'\n    rdgenDevicePasswords.reset();')
     user.write_text("import 'rdgen_device_password.dart';\n"+text,encoding='utf-8')
-    linux = root/'flutter/linux/my_application.cc'
-    if linux.exists():
-        text=linux.read_text(encoding='utf-8')
-        anchor='static void my_application_activate(GApplication* application) {'
-        if text.count(anchor)!=1:raise ValueError('Incompatible Linux application')
-        snippet=Path(__file__).with_name('password_clipboard_linux.inc').read_text(encoding='utf-8')
-        text=text.replace(anchor,snippet+'\n'+anchor)
-        anchor='FlView* view = fl_view_new(project);'
-        if text.count(anchor)!=1:raise ValueError('Incompatible Linux view')
-        linux.write_text(text.replace(anchor,anchor+'\n  rdgen_secret_init(view);'),encoding='utf-8')
-    mac=root/'flutter/macos/Runner/MainFlutterWindow.swift'
-    if mac.exists():
-        text=mac.read_text(encoding='utf-8')
-        anchor='public func setMethodHandler(registrar: FlutterPluginRegistrar) {'
-        if text.count(anchor)!=1:raise ValueError('Incompatible macOS application')
-        snippet=Path(__file__).with_name('password_clipboard_macos.inc').read_text(encoding='utf-8')
-        mac.write_text(text.replace(anchor,anchor+'\n'+snippet),encoding='utf-8')
     model='flutter/lib/models/group_model.dart'
     path=root/model
     text=path.read_text(encoding='utf-8')
@@ -110,22 +106,6 @@ def apply(root):
         MenuEntryButton<String>(childBuilder: (style) => Text(translate('Open device in web panel'),style:style),
           proc: () => rdgenDevicePasswords.openPage(peer.id),padding:menuPadding,dismissOnClicked:true),""")
     path.write_text(text,encoding='utf-8')
-    # Exclude marked content from both forced and regular RustDesk clipboard reads.
-    clipboard=root/'src/clipboard.rs'
-    if clipboard.exists():
-        text=clipboard.read_text(encoding='utf-8')
-        anchor='    ClipboardFormat::Special(RUSTDESK_CLIPBOARD_OWNER_FORMAT),'
-        if anchor not in text:raise ValueError('Incompatible clipboard formats')
-        text=text.replace(anchor,anchor+'\n    ClipboardFormat::Special("StatusDesk.SecretClipboard.v1"),',1)
-        anchor='        let data = self.get_formats_filter(SUPPORTED_FORMATS, side, force)?;'
-        if text.count(anchor)!=1:raise ValueError('Incompatible clipboard read')
-        text=text.replace(anchor,anchor+"""
-        if data.iter().any(|entry| matches!(entry,
-            ClipboardData::Special((name, _)) if name == "StatusDesk.SecretClipboard.v1")) {
-            return Ok(vec![]);
-        }""")
-        clipboard.write_text(text,encoding='utf-8')
-
 
 def _apply_password_policy(root):
     def patch(path, old, new):
@@ -141,35 +121,49 @@ def _apply_password_policy(root):
     common = root/'flutter/lib/common.dart'
     text = common.read_text(encoding='utf-8')
     common.write_text("import 'models/rdgen_device_password_policy.dart';\n" + text, encoding='utf-8')
-    patch(common, "  if (id == '') return;", "  if (id.isNotEmpty) await rdgenPasswordPolicies.load(id.replaceAll(' ', '').replaceFirst(RegExp(r'/r$'), ''));\n  if (id == '') return;")
+    patch(common, "  if (id == '') return;", """  if (id == '') return;
+  final policyId = id.replaceAll(' ', '').replaceFirst(RegExp(r'/r$'), '');
+  final policy = rdgenPasswordPolicies.load(policyId);
+  // Only a saved local credential requires proof of ownership before native login.
+  if (await bind.mainPeerHasPassword(id: policyId)) {
+    await policy;
+  } else {
+    unawaited(policy.then<void>((_) {}));
+  }""")
     dialog = root/'flutter/lib/common/widgets/dialog.dart'
     text = dialog.read_text(encoding='utf-8')
     dialog.write_text("import '../../models/rdgen_device_password.dart';\nimport '../../models/rdgen_device_password_policy.dart';\n" + text, encoding='utf-8')
     patch(dialog, "  var rememberPassword = false;", """  rdgenDevicePasswords.beginPasswordChallenge(sessionId.toString());
   final passwordPeerId = await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') ?? '';
-  final policy = passwordController == null || passwordPeerId.isEmpty
-      ? const RdgenPasswordPolicy() : await rdgenPasswordPolicies.load(passwordPeerId);
-  if (passwordController != null) await rdgenDevicePasswords.prepareDevice(passwordPeerId, policy);
-  if (rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
-  final hasServerPassword = rdgenDevicePasswords.has(passwordPeerId);
+  var policy = const RdgenPasswordPolicy();
+  var hasServerPassword = false;
+  var loadingPolicy = false;
+  var submitted = false;
   var saveOnServer = false;
   var accountPassword = '';
   var accountPasswordMissing = false;
   var rememberDay = false;
   var rememberPassword = false;""")
-    patch(dialog, "  if (passwordController != null) {\n    rememberPassword =", "  if (passwordController != null && policy.owned) {\n    rememberPassword =")
+    patch(dialog, """  if (passwordController != null) {
+    rememberPassword =
+        await bind.sessionGetRemember(sessionId: sessionId) ?? false;
+  }
+""", "")
     patch(dialog, '    submit() {\n      if (osUsernameController != null)', '    submit() async {\n      if (osUsernameController != null)')
     patch(dialog, "      final password = passwordController?.text.trim() ?? '';", "      final password = passwordController?.text ?? '';")
-    patch(dialog, '      gFFI.login(\n', """      if (saveOnServer) await rdgenDevicePasswords.refreshConfirmation();
+    patch(dialog, '      gFFI.login(\n', """      if (submitted) return;
+      submitted = true;
+      if (saveOnServer) await rdgenDevicePasswords.refreshConfirmation();
       if (!context.mounted) return;
       if (saveOnServer && accountPassword.isEmpty && !rdgenDevicePasswords.hasRememberedConfirmation) {
-        setState(() => accountPasswordMissing = true);
+        submitted = false;\n        setState(() => accountPasswordMissing = true);
         return;
       }
       await rdgenDevicePasswords.queueSave(sessionId.toString(), passwordPeerId, password, saveOnServer,
         accountPassword: saveOnServer && accountPassword.isNotEmpty ? accountPassword : null,
         rememberDay: rememberDay);
       accountPassword = '';
+      if (!context.mounted || rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
       gFFI.login(
 """)
     patch(dialog, '        rememberPassword,\n      );', '        policy.owned && rememberPassword,\n      );')
@@ -244,23 +238,39 @@ def _apply_password_policy(root):
     hook = '  dialogManager.dismissAll();\n  dialogManager.show((setState, close, context) {'
     if tail.count(hook) != 1: raise ValueError('Incompatible automatic password dialog')
     tail = tail.replace(hook, """  dialogManager.dismissAll();
-  final automaticContext = Get.context;
-  if (isDesktop && passwordController != null && osUsernameController == null &&
-      automaticContext != null && automaticContext.mounted) {
-    final handled = await rdgenDevicePasswords.automaticLogin(
-      automaticContext, passwordPeerId, sessionId.toString(), (secret) async {
-        if (await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') != passwordPeerId) return;
-        if (!automaticContext.mounted || rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
-        gFFI.login('', '', sessionId, secret, false);
-        dialogManager.showLoading(translate('Logging in...'), onCancel: closeConnection);
-      });
-    if (handled) return;
-  }
   if (rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
-  dialogManager.show((setState, close, context) {""", 1)
+  dialogManager.show((setState, close, context) {
+    if (!loadingPolicy && passwordController != null && passwordPeerId.isNotEmpty) {
+      loadingPolicy = true;
+      Future.microtask(() async {
+        bool active() => context.mounted && !submitted &&
+            !rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString());
+        final token = bind.mainGetLocalOption(key: 'access_token');
+        final server = await bind.mainGetApiServer();
+        final loaded = await rdgenPasswordPolicies.load(passwordPeerId);
+        if (!active() || server != await bind.mainGetApiServer() ||
+            token != bind.mainGetLocalOption(key: 'access_token')) return;
+        await rdgenDevicePasswords.prepareDevice(passwordPeerId, loaded, expectedToken: token, expectedServer: server);
+        if (!active()) return;
+        final remember = loaded.owned && (await bind.sessionGetRemember(sessionId: sessionId) ?? false);
+        if (!active()) return;
+        setState(() {
+          policy = loaded;
+          hasServerPassword = rdgenDevicePasswords.has(passwordPeerId);
+          rememberPassword = remember;
+        });
+        if (isDesktop && osUsernameController == null && passwordController.text.isEmpty) {
+          await rdgenDevicePasswords.automaticLogin(context, passwordPeerId, sessionId.toString(), (secret) async {
+            if (!active() || passwordController.text.isNotEmpty || saveOnServer) return;
+            submitted = true;
+            gFFI.login('', '', sessionId, secret, false);
+            close();
+            dialogManager.showLoading(translate('Logging in...'), onCancel: closeConnection);
+          });
+        }
+      });
+    }""", 1)
     dialog.write_text(text[:start] + tail + text[end:], encoding='utf-8')
-    patch(dialog, 'void clientClose(SessionID sessionId, FFI ffi) async {',
-          'void clientClose(SessionID sessionId, FFI ffi) async {\n  rdgenDevicePasswords.closeSession(sessionId.toString());')
     model = root/'flutter/lib/models/model.dart'
     text = model.read_text(encoding='utf-8')
     model.write_text("import 'rdgen_device_password.dart';\n" + text, encoding='utf-8')
@@ -269,11 +279,39 @@ def _apply_password_policy(root):
     patch(model, '  handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {',
         """  handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {
     if (!isCache) {
-      await rdgenDevicePasswords.sessionAuthenticated(sessionId.toString());
-      if (Get.context != null) {
-        unawaited(rdgenDevicePasswords.completeSave(Get.context!, sessionId.toString()));
-      }
+      final session = sessionId.toString();
+      final verified = rdgenVerifiedDevicePassword(evt['platform_additions']);
+      final context = Get.context;
+      unawaited(rdgenDevicePasswords.sessionAuthenticated(session).then((_) async {
+        if (context == null || !context.mounted) {
+          rdgenDevicePasswords.discardSave(session);
+        } else {
+          await rdgenDevicePasswords.completeSave(context, session, passwordVerified: verified);
+        }
+      }));
     }""")
+    connection = root/'src/server/connection.rs'
+    if connection.exists():
+        patch(connection, '    conn_audit_primary_auth: ConnAuditPrimaryAuth,',
+              '    rdgen_password_verified: bool,\n    conn_audit_primary_auth: ConnAuditPrimaryAuth,')
+        patch(connection, '            conn_audit_primary_auth: ConnAuditPrimaryAuth::None,',
+              '            rdgen_password_verified: false,\n            conn_audit_primary_auth: ConnAuditPrimaryAuth::None,')
+        patch(connection, '        self.lr = lr.clone();',
+              '        self.rdgen_password_verified = false;\n        self.lr = lr.clone();')
+        success = '                    self.update_failure_with_scope(failure, true, 0, FailureScope::Default);\n                    if !self.begin_trusted_device()'
+        patch(connection, success, '                    self.rdgen_password_verified = true;\n' + success)
+        anchor = '        if self.is_port_forward() {'
+        source = connection.read_text(encoding='utf-8')
+        pos = source.index(anchor, source.index('pi.platform_additions = serde_json::to_string'))
+        source = source[:pos] + """        if self.rdgen_password_verified && matches!(self.conn_audit_primary_auth,
+            ConnAuditPrimaryAuth::TemporaryPassword | ConnAuditPrimaryAuth::PermanentPassword) {
+            let mut additions: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&pi.platform_additions).unwrap_or_default();
+            additions.insert("rdgen_password_verified".into(), json!(true));
+            pi.platform_additions = serde_json::Value::Object(additions).to_string();
+        }
+""" + source[pos:]
+        connection.write_text(source, encoding='utf-8')
     client = root/'src/client.rs'
     if not client.exists(): return
     text = client.read_text(encoding='utf-8')
@@ -297,6 +335,8 @@ fn rdgen_local_password_allowed(id: &str) -> bool {
           """        let mut config = self.load_config();
         if !rdgen_local_password_allowed(&self.id) { config.password.clear(); }
         self.remember = !config.password.is_empty();""")
+    patch(client, '            } else if !password0.is_empty() {',
+          '            } else if !password0.is_empty() && rdgen_local_password_allowed(&self.id) {')
     patch(client, '        let remember = self.remember;', '        let remember = self.remember && rdgen_local_password_allowed(&self.id);')
     patch(client, '            if self.password_source.is_personal_ab(&password) {',
           '            if LocalConfig::get_option("rdgen-device-password-legacy") == "Y" && self.password_source.is_personal_ab(&password) {')

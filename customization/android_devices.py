@@ -154,10 +154,6 @@ def apply(root, display):
         appBar: AppBar(title: Text(displayName)),
         body: RdgenColleaguesPeerView(selected: username, search: '', menuPadding: padding),
       )));''')
-    # Group list snapshots include server names even without the desktop profile.
-    group = 'flutter/lib/models/group_model.dart'
-    change(group, '                final peer = PeerPayload.toPeer(peerPayload);',
-           "                final peer = PeerPayload.toPeer(peerPayload);\n                peer.alias = p['alias'] is String ? (p['alias'] as String).trim() : '';")
     settings = 'flutter/lib/mobile/pages/settings_page.dart'
     change(settings, "import 'dart:async';", "import 'dart:async';\nimport '../widgets/rdgen_mobile_updates.dart';")
     change(settings, '          title: Text(translate("About")),\n          tiles: [', '''          title: Text(translate("About")),

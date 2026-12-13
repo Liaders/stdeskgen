@@ -92,8 +92,8 @@ class RdgenOrganizationApi {
   }
 
   Future<List<Map<String, dynamic>>> search() async {
-    final cached = _cachedCatalog();
     final rows = <Map<String, dynamic>>[];
+    final ids = <int>{};
     for (var page = 1; ; page++) {
       final data = await _call('GET', uri('devices/${Uri.encodeComponent(peerId)}/organization-options',
         {'current': '$page', 'pageSize': '500'}));
@@ -104,22 +104,12 @@ class RdgenOrganizationApi {
       permissions = Map<String, dynamic>.from(data['permissions'] as Map);
       bindings = WorkGroupSession.choices({'groups': data['bindings']});
       final current = WorkGroupSession.choices({'groups': data['data']});
-      if (page == 1 && cached != null) {
-        final savedAt = DateTime.tryParse(cached['saved_at'] is String ? cached['saved_at'] as String : '');
-        final age = savedAt == null ? null : DateTime.now().difference(savedAt);
-        final savedRows = WorkGroupSession.choices({'groups': cached['rows'] ?? []});
-        if (age != null && !age.isNegative && age < const Duration(hours: 12) &&
-            savedRows.length == data['total'] &&
-            jsonEncode(cached['permissions']) == jsonEncode(permissions) &&
-            jsonEncode(savedRows.take(current.length).toList()) == jsonEncode(current)) {
-          return savedRows; // Bindings and permissions above are always from today's server reply.
-        }
-      }
       if (current.isEmpty && rows.length < data['total']) throw FormatException('Incomplete organization search');
+      if (current.any((group) => !ids.add(group['id'] as int))) throw FormatException('Duplicate organization');
       rows.addAll(current);
       if (rows.length >= data['total']) {
         await writeCatalog?.call(jsonEncode({'saved_at': DateTime.now().toUtc().toIso8601String(),
-          'rows': rows, 'permissions': permissions}));
+          'rows': rows}));
         return rows;
       }
     }

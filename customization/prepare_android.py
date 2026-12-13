@@ -10,7 +10,7 @@ import re
 import shutil
 import xml.etree.ElementTree as ET
 from apply_version import apply as apply_version
-from versioning import parts
+from versioning import DEFAULT_BASE, parts
 from android_branding import apply_ui, ICONS
 from theme_logos import stage
 
@@ -34,12 +34,16 @@ def prepare_mobile_ui(root, base, display, name):
     apply_work_groups(root)
     apply_session_titles(root)
     apply_device_menu(root)
+    from device_password import apply as apply_passwords
+    apply_passwords(root)
     apply_ui(root, base, name)
     apply_android_devices(root, display)
 
 
 def apply(root,inputs,assets):
     base=inputs['VERSION'];display=inputs['STDESK_DISPLAY_VERSION']
+    if base != DEFAULT_BASE:
+        raise ValueError(f'The Android client requires RustDesk {DEFAULT_BASE}')
     code=android_version_code(base,display)
     shutil.copyfile(ICONS/'app_icon.png',assets/'icon.png')
     package=inputs.get('androidappid') or 'ru.status16.statusdesk'

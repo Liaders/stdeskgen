@@ -3,6 +3,17 @@ import json
 from pathlib import Path
 
 
+def add_peer_index(replace, model):
+    replace(model, '  void _callbackPeerUpdate() {', """  final _rdgenPeerIndex = <String, Peer>{}.obs;
+  Peer? rdgenPeerById(String id) => peers.isEmpty ? null : _rdgenPeerIndex[id];
+  void _callbackPeerUpdate({String? changedId}) {
+    if (changedId == null) {
+      _rdgenPeerIndex.value = {for (final peer in peers) peer.id: peer};
+    } else {
+      _rdgenPeerIndex.refresh();
+    }""")
+
+
 def apply(root):
     edits = {}
 
@@ -25,39 +36,54 @@ def apply(root):
     final title = rdgenSessionTitle(peerId);
     if (title != null) return title;
   }''')
-    # A local option is shared by the main engine and remote-window engines.
-    replace(common, 'String getWindowName({WindowType? overrideType}) {', '''String? rdgenSessionTitle(String id) {
+    # Resolve the current API endpoint synchronously in each desktop engine.
+    ffi = 'src/flutter_ffi.rs'
+    if (root / ffi).exists():
+        replace(ffi, '    SyncReturn(get_local_option(key))', """    if key == "rdgen-current-api-endpoint" { return SyncReturn(get_api_server()); }
+    SyncReturn(get_local_option(key))""")
+    replace(common, 'String getWindowName({WindowType? overrideType}) {', """String? rdgenSessionTitle(String id) {
   if (bind.mainGetLocalOption(key: 'rdgen-session-titles-v1') == 'N') return null;
   final token = bind.mainGetLocalOption(key: 'access_token');
   if (token.isEmpty) return null;
-  try {
-    final cache = jsonDecode(bind.mainGetLocalOption(key: 'rdgen-session-title-peers-v1'));
-    if (cache is! Map || cache['access_token'] != token) return null;
-    final peer = cache['peers'][id];
-    if (peer is! Map) return null;
-    return resolveSessionTitle(id, peer['alias'], peer['group']);
-  } catch (_) {
-    return null;
-  }
+  final server = bind.mainGetLocalOption(key: 'rdgen-current-api-endpoint');
+  final peer = rdgenReadTitlePeer(token, server, id);
+  return peer == null ? null : resolveSessionTitle(id, peer['alias'], peer['group']);
 }
 
-String getWindowName({WindowType? overrideType}) {''')
+String getWindowName({WindowType? overrideType}) {""")
 
     model = 'flutter/lib/models/group_model.dart'
     replace(model, '  Future<bool> _getPeers(List<Peer> tmpPeers) async {\n    try {', '''  Future<bool> _getPeers(List<Peer> tmpPeers) async {
     final titlePeers = <String, dynamic>{};
     final titleToken = bind.mainGetLocalOption(key: 'access_token');
+    final titleServer = await bind.mainGetApiServer();
     try {''')
     replace(model, '                final peer = PeerPayload.toPeer(peerPayload);', '''                final peer = PeerPayload.toPeer(peerPayload);
                 titlePeers[peer.id] = {'alias': p['alias'], 'group': peer.device_group_name};''')
     replace(model, "      return true;\n    } catch (err) {\n      debugPrint('get accessible peers: $err');", '''      if (titleToken.isNotEmpty &&
-          titleToken == bind.mainGetLocalOption(key: 'access_token')) {
-        await bind.mainSetLocalOption(key: 'rdgen-session-title-peers-v1',
-            value: jsonEncode({'access_token': titleToken, 'peers': titlePeers}));
+          titleToken == bind.mainGetLocalOption(key: 'access_token') && titleServer == await bind.mainGetApiServer()) {
+        await rdgenWriteTitlePeers(titleToken, titleServer, titlePeers);
       }
       return true;
     } catch (err) {
       debugPrint('get accessible peers: $err');''')
+    replace(model, "import 'dart:convert';", "import 'dart:convert';\nimport 'rdgen_title_cache.dart';")
+    replace(common, "import 'models/rdgen_session_title.dart';", "import 'models/rdgen_session_title.dart';\nimport 'models/rdgen_title_cache.dart';")
+    add_peer_index(replace, model)
+    replace(model, '    final oldOnlineIDs = peers.where((e) => e.online).map((e) => e.id).toList();',
+            '    final oldOnlineIDs = peers.where((e) => e.online).map((e) => e.id).toSet();')
+    replace(model, '    final titlePeers = <String, dynamic>{};',
+            '    final titlePeers = <String, dynamic>{};\n    final positions = <String, int>{};')
+    replace(model, """                int index = tmpPeers.indexWhere((e) => e.id == peer.id);
+                if (index < 0) {
+                  tmpPeers.add(peer);""", """                final index = positions[peer.id];
+                if (index == null) {
+                  positions[peer.id] = tmpPeers.length;
+                  tmpPeers.add(peer);""")
+    # Keep the name available when the optional device-names profile is disabled.
+    replace(model, "                titlePeers[peer.id] =", """                peer.alias = p['alias'] is String ? (p['alias'] as String).trim() : '';
+                titlePeers[peer.id] =""")
+    edits[root/'flutter/lib/models/rdgen_title_cache.dart'] = Path(__file__).with_name('title_cache.dart').read_text(encoding='utf-8')
     settings = 'flutter/lib/desktop/pages/desktop_setting_page.dart'
     replace(settings, '      viewStyle(context),', '''      _Card(title: 'Interface', children: [
         _Checkbox(label: 'Use device aliases and groups in session titles',

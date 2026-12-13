@@ -31,7 +31,7 @@ class SessionTitleTests(unittest.TestCase):
                 old = original[original.index('String '+function):original.index(end, original.index('String '+function))]
                 self.assertIn(old[old.index('\n')+1:], patched)
             self.assertIn("if (title != null) return title;", patched)
-            self.assertIn("cache['access_token'] != token", patched)
+            self.assertIn("rdgenReadTitlePeer(token, server, id)", patched)
             self.assertIn("== 'N') return null", patched)
             group = (root/'flutter/lib/models/group_model.dart').read_text(encoding='utf-8')
             self.assertIn("titlePeers[peer.id] = {'alias': p['alias'], 'group': peer.device_group_name}", group)

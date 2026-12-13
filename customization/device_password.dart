@@ -10,8 +10,13 @@ import 'platform_model.dart';
 import 'rdgen_device_password_policy.dart';
 import 'rdgen_password_grants.dart';
 import 'rdgen_device_refresh.dart';
-import 'rdgen_password_clipboard_stub.dart'
-    if (dart.library.io) 'rdgen_password_clipboard.dart';
+bool rdgenVerifiedDevicePassword(dynamic additions) {
+  if (additions is! String || additions.isEmpty) return false;
+  try {
+    final data = jsonDecode(additions);
+    return data is Map && data['rdgen_password_verified'] == true;
+  } on FormatException { return false; }
+}
 
 final rdgenDevicePasswords = RdgenDevicePasswords();
 
@@ -25,9 +30,6 @@ class _SessionPasswordFlow {
 class RdgenDevicePasswords extends ChangeNotifier {
   final http.Client Function() clientFactory;
   final RdgenPasswordPolicies policies;
-  final Future<bool> Function(String) writePassword;
-  final Future<void> Function(BuildContext, String, String) connectPassword;
-  final bool Function() clipboardSupported;
   final String Function() currentToken;
   final Future<String> Function() currentServer;
   final Future<http.Response> Function(http.Request)? requestOverride;
@@ -35,23 +37,12 @@ class RdgenDevicePasswords extends ChangeNotifier {
   RdgenDevicePasswords(
       {http.Client Function()? clientFactory,
       RdgenPasswordPolicies? policies,
-      Future<bool> Function(String)? writePassword,
-      Future<void> Function(BuildContext, String, String)? connectPassword,
-      bool Function()? clipboardSupported,
       String Function()? currentToken,
       Future<String> Function()? currentServer,
       Future<dynamic> Function(Map<String, dynamic>)? grantTransport,
       this.requestOverride})
       : clientFactory = clientFactory ?? http.Client.new,
         policies = policies ?? rdgenPasswordPolicies,
-        writePassword = writePassword ?? RdgenPasswordClipboard.copy,
-        connectPassword = connectPassword ??
-            ((context, id, password) async {
-              await connect(context, id,
-                  password: password, isSharedPassword: true);
-            }),
-        clipboardSupported =
-            clipboardSupported ?? (() => RdgenPasswordClipboard.supported),
         currentToken = currentToken ??
             (() => bind.mainGetLocalOption(key: 'access_token')),
         currentServer = currentServer ?? (() => bind.mainGetApiServer()),
@@ -181,7 +172,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
   bool get authorized => _token.isNotEmpty && _token == currentToken();
   bool has(String id) =>
       authorized && see && _devices[id]?['has_saved_password'] == true;
-  bool canConnect(String id) => has(id) && reveal;
+  bool canConnect(String id) => has(id) && (_devices[id]?['can_reveal'] as bool? ?? reveal);
 
   Future<void> showPasswordInformation(BuildContext context, String id) async {
     if (_informationOpen || !has(id)) return;
@@ -249,19 +240,23 @@ class RdgenDevicePasswords extends ChangeNotifier {
     }
   }
 
-  Future<void> prepareDevice(String id, RdgenPasswordPolicy policy) async {
-    final token = currentToken(), server = await currentServer();
+  Future<void> prepareDevice(String id, RdgenPasswordPolicy policy,
+      {String? expectedToken, String? expectedServer}) async {
+    final token = expectedToken ?? currentToken(), server = expectedServer ?? await currentServer();
     if (!await current(token, server)) return;
     if (_token != token || _server != server) reset();
     _token = token;
     _server = server;
     rememberDaySupported = policy.rememberUntilEndOfDay;
-    if (policy.hasSavedPassword) {
-      see = true;
-      reveal = policy.canReveal;
-      _devices.putIfAbsent(id, () => {})['has_saved_password'] = true;
-    }
+    applyDevicePresence(id, policy);
     await refreshConfirmation();
+  }
+
+  void applyDevicePresence(String id, RdgenPasswordPolicy policy) {
+    if (policy.hasSavedPassword) see = true;
+    final device = _devices.putIfAbsent(id, () => {});
+    device['has_saved_password'] = policy.hasSavedPassword;
+    device['can_reveal'] = policy.canReveal;
     notifyListeners();
   }
 
@@ -390,31 +385,27 @@ class RdgenDevicePasswords extends ChangeNotifier {
       await launchUrl(target, mode: LaunchMode.externalApplication);
   }
 
-  Future<void> connectDevice(BuildContext context, String id) =>
-      _use(context, id, (password) async {
-        if (context.mounted) {
-          await connectPassword(context, id, password);
-        }
-      });
-
   Future<void> queueSave(
       String session, String id, String password, bool save,
       {String? accountPassword, bool rememberDay = false}) async {
     _pendingSaves.remove(session);
     if (!save) return;
     final token = currentToken(), server = await currentServer();
-    if (token.isNotEmpty)
+    if (token.isNotEmpty && !passwordChallengeFinished(session))
       _pendingSaves[session] =
           (id: id, password: password, token: token, server: server,
             accountPassword: accountPassword, rememberDay: rememberDay);
   }
 
   void discardSave(String session) => _pendingSaves.remove(session);
-  Future<void> completeSave(BuildContext context, String session) async {
+  Future<void> completeSave(BuildContext context, String session, {required bool passwordVerified}) async {
     final pending = _pendingSaves.remove(session);
-    if (pending == null || !await current(pending.token, pending.server))
+    if (pending == null || !await current(pending.token, pending.server)) return;
+    if (!passwordVerified) {
+      if (context.mounted) showToast(translate('Device did not confirm password authentication. Password was not saved.'));
       return;
-    final policy = await policies.load(pending.id);
+    }
+    final policy = await policies.load(pending.id, fresh: true);
     if (!policy.canSave || !context.mounted) return;
     if (_token != pending.token || _server != pending.server) {
       _generation++;
@@ -429,22 +420,14 @@ class RdgenDevicePasswords extends ChangeNotifier {
         rememberSupported: policy.rememberUntilEndOfDay);
   }
 
-  // Retained for a possible future clipboard action.
-  Future<void> copy(BuildContext context, String id) =>
-      _use(context, id, (password) async {
-        if (!await writePassword(password))
-          throw StateError('clipboard_failed');
-        showToast(translate('Device password copied'));
-      }, requiresClipboard: true);
-
   Future<void> _use(
       BuildContext context, String id, Future<void> Function(String) consume,
-      {bool requiresClipboard = false, String? saving, String? accountPassword,
+      {String? saving, String? accountPassword,
        bool rememberDay = false, bool? rememberSupported, bool deleteAll = false,
        bool requireExistingGrant = false, String? session}) async {
     if (session != null && passwordChallengeFinished(session)) return;
     if (_busy || (deleteAll ? !authorized || !canDeleteAll : saving == null && !has(id))) return;
-    if (!deleteAll && saving == null && !reveal) {
+    if (!deleteAll && saving == null && !canConnect(id)) {
       if (requireExistingGrant) return;
       _busy = true;
       try {
@@ -576,9 +559,6 @@ class RdgenDevicePasswords extends ChangeNotifier {
             {'password': saving},
             grant: true);
     try {
-      // Fail before requesting a secret on platforms without ownership-safe clipboard support.
-      if (requiresClipboard && !clipboardSupported())
-        throw StateError('clipboard_unsupported');
       if (!deleteAll) await refreshConfirmation();
       var response = await operation();
       if (response.statusCode == 428) {
@@ -767,9 +747,6 @@ class RdgenDevicePasswords extends ChangeNotifier {
           'challenge_expired': 'Identity confirmation expired',
           'unauthenticated': 'Sign in to use the device password',
           'rate_limited': 'Please wait before using the password again',
-          'clipboard_failed': 'Could not copy the device password',
-          'clipboard_unsupported':
-              'Secure password clipboard is unavailable on this platform',
         };
         showToast(translate(
             messages[code] ?? (deleteAll ? 'Could not delete saved passwords' : 'Could not retrieve the device password')));

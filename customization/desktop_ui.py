@@ -41,6 +41,8 @@ def apply(root, profile=None):
     apply_winter_mode(root)
     from device_menu import apply as apply_device_menu
     apply_device_menu(root)
+    from device_password import apply as apply_passwords
+    apply_passwords(root)
     if (root/'src/platform/mod.rs').exists():
         from daily_password import apply as apply_daily_password
         apply_daily_password(root)

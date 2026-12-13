@@ -136,16 +136,22 @@ class Platform { int events=0; void tryHandle(Object x){events++;} }
 class LoadEvent { static const group='group'; }
 class Model {
  final peers=Peers(); final rdgenOrganizations=Orgs(); final platformFFI=Platform();
+ final index=<String,Peer>{};
  int pulls=0,callbacks=0,saves=0;
- Future<void> pull({bool force=false}) async {pulls++; peers.rows.add(Peer('new'));}
- void _callbackPeerUpdate(){callbacks++;}
+ Peer? rdgenPeerById(String id) => index[id];
+ void addPeer(String id) { final peer=Peer(id); peers.rows.add(peer); index[id]=peer; }
+ Future<void> pull({bool force=false}) async {pulls++; addPeer('new');}
+ void _callbackPeerUpdate({required String changedId}) {
+  if (!index.containsKey(changedId)) throw StateError('wrong device updated');
+  callbacks++;
+ }
  void _saveCache(){saves++;}
  Future<void> changed(String id) async {
 """+body+"""
  }
 }
 Future<void> main() async {
- final m=Model(); m.peers.rows.add(Peer('known'));
+ final m=Model(); m.addPeer('known');
  await m.changed('known');
  if(m.pulls!=0 || m.callbacks!=1 || m.saves!=1 || m.platformFFI.events!=1) throw StateError('known device not refreshed');
  await m.changed('new');

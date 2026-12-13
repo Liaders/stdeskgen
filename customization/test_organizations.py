@@ -80,7 +80,7 @@ class Model {
   final deviceGroups = <Row>[], users = <Row>[], peers = <Row>[];
   final rdgenOrganizations = Organizations();
   String _rdgenServer = 'https://console.test';
-  void _callbackPeerUpdate() {}
+  void _callbackPeerUpdate({String? changedId}) {}
   Future<void> loadDeviceUserNames(Iterable<Row> rows) async {}
 """ + save + load + """
 }
@@ -108,16 +108,15 @@ Future<void> main() async {
 }
 """
             path = root/'early_cache_test.dart'
-            if android:
-                # Exercise the generated storage and restoration code. Only the
-                # hash primitive is substituted in this dependency-free harness.
-                helpers = model[model.index('  String _rdgenCacheKey('):model.index('  Future<void> pull(')]
-                harness = harness.replace('const isDesktop = true;', '''const isDesktop = false, isAndroid = true;
+            # Exercise the generated storage and restoration code. Only the
+            # hash primitive is substituted in this dependency-free harness.
+            helpers = model[model.index('  String _rdgenCacheKey('):model.index('  Future<void> pull(')]
+            harness = harness.replace('const isDesktop = true;', '''const isDesktop = DESKTOP, isAndroid = MOBILE;
 class TestDigest { String convert(List<int> input) => base64Url.encode(input); }
 final sha256 = TestDigest();''').replace(
-                    'class User {', "class Name { String value = 'A'; }\nclass User { final userName = Name();").replace(
-                    '  String _rdgenServer', helpers+"  String? _rdgenToken = 'account-a';\n  String _rdgenOwner = 'A';\n  String? _rdgenServer")
-                harness = harness.replace('  gFFI.userModel.network.complete();', '''  bind.server = 'https://console.test';
+                'class User {', "class Name { String value = 'A'; }\nclass User { final userName = Name();").replace(
+                '  String _rdgenServer', helpers+"  String? _rdgenToken = 'account-a';\n  String _rdgenOwner = 'A';\n  String? _rdgenServer")
+            harness = harness.replace('  gFFI.userModel.network.complete();', '''  bind.server = 'https://console.test';
   Future<void> save(String owner, String token, String server) async {
     gFFI.userModel.userName.value = owner;
     bind.options['access_token'] = token;
@@ -138,6 +137,7 @@ final sha256 = TestDigest();''').replace(
   bind.options['access_token'] = 'expired-or-replaced';
   final fresh = Model(); await fresh.loadCache(); check(fresh.peers.isEmpty);
   gFFI.userModel.network.complete();''')
+            harness = harness.replace('DESKTOP', str(not android).lower()).replace('MOBILE', str(android).lower())
             path.write_text(harness, encoding='utf-8')
             result = subprocess.run([shutil.which('dart'), str(path)],
                                     capture_output=True, text=True, timeout=60)

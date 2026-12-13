@@ -42,6 +42,10 @@ def apply(root, *, android=False):
     replace('src/ipc.rs', 'password::update_temporary_password();',
             'crate::rdgen_daily_password::update_temporary_password();')
 
+    home = ('flutter/lib/mobile/pages/server_page.dart' if android else
+            'flutter/lib/desktop/pages/desktop_home_page.dart')
+    label = "translate('One-time Password')" if android else 'translate("One-time Password")'
+    replace(home, label, f"translate(bind.mainGetOptionSync(key: '{KEY}') == 'N' ? 'One-time Password' : 'Temporary device password')")
     if android:
         anchor = '    final List<AbstractSettingsTile> shareScreenTiles = ['
         replace('flutter/lib/mobile/pages/settings_page.dart', anchor, anchor + f"""
@@ -61,6 +65,7 @@ def apply(root, *, android=False):
                   enabled: tmpEnabled && !locked),""")
     anchor = '        ("One-time password length",'
     replace('src/lang/ru.rs', anchor,
+            '        ("Temporary device password", "Временный пароль"),\n'
             f'        ("{LABEL}", "Менять одноразовый пароль в полночь вместо смены после каждого подключения"),\n' + anchor)
     edits[root / 'src/rdgen_daily_password.rs'] = Path(__file__).with_suffix('.rs').read_text(encoding='utf-8')
     for path, content in edits.items():

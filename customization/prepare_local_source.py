@@ -16,6 +16,9 @@ args=parser.parse_args()
 profile_raw=os.environ.get('ui_profile_b64')
 profile=json.loads(base64.b64decode(profile_raw,validate=True)) if profile_raw else None
 if not args.legacy:
+    from versioning import DEFAULT_BASE
+    if args.version != DEFAULT_BASE:
+        parser.error(f'The full desktop client requires RustDesk {DEFAULT_BASE}')
     from session_work_groups import apply as apply_work_groups
     apply_work_groups(Path.cwd())
     apply_flutter(Path.cwd())

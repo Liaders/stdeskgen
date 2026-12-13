@@ -6,9 +6,35 @@ import '../lib/common.dart';
 import '../lib/models/rdgen_session_organization.dart';
 import '../lib/models/rdgen_session_work_groups.dart';
 import '../lib/models/rdgen_organization_api.dart';
+import '../lib/models/rdgen_organization_store.dart';
+import '../lib/models/platform_model.dart';
 import '../lib/models/rdgen_organization_editor.dart';
 
 void main() {
+  test('Shared names keep separate per-device choices, including after a rename', () async {
+    final server = Uri.parse('https://console.test');
+    bind.options['user_info'] = '{"id":7}';
+    RdgenOrganizationApi open(String device, List<Map<String,Object>> rows) =>
+        rdgenStoredOrganizationApi(server, device, (method, uri, body) async =>
+          WorkGroupReply(200, jsonEncode({'api_version':2, 'total':rows.length, 'data':rows.skip((int.parse(uri.queryParameters['current']!) - 1) * 500).take(500).toList(),
+            'permissions':{'can_attach': device == 'one'}, 'bindings':[]})));
+    final all = List.generate(501, (i) => <String,Object>{'id': i+1, 'name': 'Group $i'});
+    final one = open('one', all), two = open('two', [all.last]);
+    await one.search();
+    await two.search();
+    expect(two.cachedChoices().single['id'], 501);
+    expect(one.cachedChoices().length, 501);
+    expect(two.permissions['can_attach'], isFalse);
+    final manifests = bind.options.entries.where((e) => e.key.endsWith('-v2')).toList();
+    expect(manifests.length, 2);
+    expect(manifests.every((e) => !e.value.contains('Group 500')), isTrue);
+    final renamed = open('two', [{'id':501,'name':'New name'}]);
+    await renamed.search();
+    expect(renamed.cachedChoices().single['name'], 'New name');
+    bind.options['user_info'] = '{"id":8}';
+    expect(open('two', []).cachedChoices(), isEmpty);
+    bind.options.clear();
+  });
   testWidgets('Valid INN looks up the name and submits the edited name without attaching', (tester) async {
     late BuildContext context;
     await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) { context = c; return const Scaffold(); })));
@@ -102,7 +128,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byWidgetPredicate((w) => w is Text && w.data == 'Additional'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Attach to device'));
     await tester.pumpAndSettle();
     expect(posts, 0);
     await tester.tap(find.widgetWithText(ElevatedButton, 'Assign organization'));

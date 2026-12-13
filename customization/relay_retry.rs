@@ -10,9 +10,21 @@ pub(crate) fn is_transport_error(error: &str) -> bool {
         || error == "timeout"
 }
 
+pub(crate) fn relay_preference_active(value: &str, now: i64) -> bool {
+    value.parse::<i64>().ok().is_some_and(|until| until > now && until <= now.saturating_add(86_400))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_transport_error;
+    use super::{is_transport_error, relay_preference_active};
+
+    #[test]
+    fn temporary_preference_expires_and_rejects_bad_dates() {
+        assert!(relay_preference_active("101", 100));
+        for value in ["", "bad", "100", "99", "86501"] {
+            assert!(!relay_preference_active(value, 100));
+        }
+    }
 
     #[test]
     fn offers_retry_for_reset_without_os_error_code_and_timeouts() {

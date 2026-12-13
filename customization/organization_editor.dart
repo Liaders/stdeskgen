@@ -325,11 +325,11 @@ Future<RdgenOrganizationDecision> rdgenEditOrganization({
           ElevatedButton(onPressed: busy || catalogLoading || !bindingsLoaded || mutating || confirming || selected == null ||
               authorizationFailed || !api.version2 || api.permissions['can_attach'] != true ||
               bound.any((g) => g['id'] == selected) ? null : saveBinding,
-            child: Text(translate('Save'))),
+            child: Text(translate('Attach to device'))),
           ElevatedButton(onPressed: busy || !bindingsLoaded || mutating || confirming || selected == null || authorizationFailed ||
               (switching && (allowSwitch?.call() != true || selected == currentGroup?.call())) ||
               (!bound.any((g) => g['id'] == selected) && (catalogLoading || error != null || !api.version2 || api.permissions['can_attach'] != true)) ? null : submit,
-            child: Text(translate(closing ? 'Save and end session' : switching ? 'Switch organization' : reconnecting ? 'Reconnect' : 'Connect'))),
+            child: Text(translate(closing ? 'Save and end session' : switching ? 'Select for session' : reconnecting ? 'Reconnect' : 'Connect'))),
         ], onCancel: mutating ? null : () => finish(RdgenOrganizationDecision.cancel));
     });
     return result ?? RdgenOrganizationDecision.cancel;

@@ -30,6 +30,7 @@ class DeviceMenuTests(unittest.TestCase):
             self.assertIn('if (e.buttons != kPrimaryButton) return;', result)
             self.assertIn('if (_morePointer != e.pointer) return;', result)
             self.assertEqual(result.count('await widget.popupMenuEntryBuilder(context)'), 1)
+            self.assertIn("translate(tab == PeerTabIndex.ab ? 'Rename in my address book' : 'Change device name')", result)
             shared = '_buildConnectionMenuItems(' in original
             self.assertEqual(result.count("translate('Add organization')"), 1 if shared else 5)
             self.assertEqual(result.count("translate('Copy ID')"), 1 if shared else 5)

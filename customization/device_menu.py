@@ -66,6 +66,7 @@ def apply(root):
           proc: () => rdgenManageDevice(context, peer.id), padding: menuPadding, dismissOnClicked: true),
       MenuEntryButton<String>(childBuilder: (style) => Text(translate('Copy ID'), style: style),
         proc: () => Clipboard.setData(ClipboardData(text: peer.id)), padding: menuPadding, dismissOnClicked: true),''', 1 if shared_connections else 5)
+    change("        translate('Rename'),", """        translate(tab == PeerTabIndex.ab ? 'Rename in my address book' : 'Change device name'),""")
     # Address-book entries retain the upstream writable-book check and changeAlias.
     change('''        String oldName = await _getAlias(id);''', '''        if ((isDesktop || isAndroid) && tab != PeerTabIndex.ab) { await rdgenManageDevice(context, id, aliasOnly: true); return; }
         String oldName = await _getAlias(id);''')
@@ -99,6 +100,3 @@ def apply(root):
     if text.count(old) != 1: raise ValueError('Incompatible device name search')
     text = text.replace(old, '  if (((isDesktop || isAndroid) ? rdgenCardName(peer.id, peer.hostname, peer.alias, addressBook: peerTabIndex == PeerTabIndex.ab) : peer.alias).toLowerCase().contains(searchText)) {')
     common.write_text("import 'models/rdgen_device_menu.dart';\n" + text, encoding='utf-8')
-
-    from device_password import apply as apply_passwords
-    apply_passwords(root)

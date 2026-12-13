@@ -50,7 +50,7 @@ class LocalBuildTests(SimpleTestCase):
     @override_settings(LOCAL_GITHUB_BUILD=True, SH_SECRET='unused')
     def test_form_configuration_uses_local_transport(self):
         with patch('rdgenerator.views.dispatch_local', return_value={'success':True,'local_build':True}) as dispatch:
-            result=generate_custom_client({'platform':'windows','version':'1.5.0','exename':'Test',
+            result=generate_custom_client({'platform':'windows','version':'1.5.3','exename':'Test',
                 'serverIP':'example.test','permanentPassword':'secret-test','ui_profile':'{"schema_version":1,"device_names":true}'}, 'http://127.0.0.1:8765')
         self.assertTrue(result['success'])
         inputs=dispatch.call_args.args[0]
@@ -69,7 +69,7 @@ class LocalBuildTests(SimpleTestCase):
     def test_supported_platforms_route_to_their_workflows(self):
         for platform in ('windows-x86','linux','macos','android'):
             with self.subTest(platform=platform), patch('rdgenerator.views.dispatch_local',return_value={'success':True}) as dispatch:
-                result=generate_custom_client({'platform':platform,'version':'1.5.0','exename':'Test'},'http://127.0.0.1:8765')
+                result=generate_custom_client({'platform':platform,'version':'1.5.0' if platform == 'windows-x86' else '1.5.3','exename':'Test'},'http://127.0.0.1:8765')
                 self.assertTrue(result['success'])
                 self.assertEqual(dispatch.call_args.kwargs['platform'],platform)
 
@@ -103,7 +103,7 @@ class LocalBuildTests(SimpleTestCase):
             for name,data in images.items():self.assertEqual(archive.read(name),data)
         for platform in ('windows','windows-x86'):
             with self.subTest(platform=platform), patch('rdgenerator.views.dispatch_local',return_value={'success':True}) as dispatch:
-                result=generate_custom_client(dict(values,platform=platform,version='1.5.1',exename='Test'),'http://127.0.0.1:8765')
+                result=generate_custom_client(dict(values,platform=platform,version='1.5.1' if platform == 'windows-x86' else '1.5.3',exename='Test'),'http://127.0.0.1:8765')
                 self.assertTrue(result['success'])
                 actual=dispatch.call_args.args[1]
                 self.assertEqual(actual,{'logo.png':images['logo_light.png']} if platform=='windows-x86' else images)

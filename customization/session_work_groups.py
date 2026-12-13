@@ -106,6 +106,12 @@ def apply(root, desktop=True):
         'Save device alias': 'Сохранить псевдоним устройства',
         'The organization will be assigned to the device. The current session will end and a new session will begin.': 'Организация будет назначена устройству. Текущий сеанс завершится и начнётся новый.',
         'Choose organization': 'Выберите организацию',
+        'Attach to device': 'Привязать к устройству',
+        'Select for session': 'Выбрать для сеанса',
+        'Device did not confirm password authentication. Password was not saved.':
+            'Устройство не подтвердило вход по введённому паролю. Пароль не сохранён.',
+        'Change device name': 'Изменить имя устройства',
+        'Rename in my address book': 'Переименовать в моей адресной книге',
         'Edit device alias': 'Изменить псевдоним устройства',
         'You are ending a session with a device without an organization. Select one to attribute this entire session to it.': 'Вы завершаете сеанс с устройством без организации. Выберите организацию для учёта всего сеанса.',
         'Loading organizations…': 'Загрузка организаций…',

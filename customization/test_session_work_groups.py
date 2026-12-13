@@ -60,6 +60,8 @@ class SessionWorkGroupTests(unittest.TestCase):
             apply_titles(root)
             apply_desktop(root, {'slim_ui': True})
             dialog = (root/'flutter/lib/common/widgets/dialog.dart').read_text(encoding='utf-8')
+            prompt = dialog[dialog.index('_connectDialog(\n  SessionID sessionId,'):dialog.index('void showWaitUacDialog(')]
+            self.assertLess(prompt.index('dialogManager.show((setState'), prompt.index('await rdgenPasswordPolicies.load'))
             self.assertIn('RdgenServerPasswordButton(', dialog)
             self.assertNotIn('Automatically use password from server', dialog)
             core = (root/'src/client.rs').read_text(encoding='utf-8')
@@ -109,7 +111,7 @@ class SessionWorkGroupTests(unittest.TestCase):
             shutil.copyfile(Path(__file__).resolve().parents[2]/'rustdesk/flutter/lib/common/formatter/id_formatter.dart',
                             root/'lib/common/formatter/id_formatter.dart')
             (root/'test').mkdir()
-            for name in ['session_work_groups', 'session_work_groups_ui', 'work_group_origin', 'organization_choices', 'compact_session_toolbar', 'organization_api', 'organization_store', 'organization_editor', 'session_organization', 'organization_toolbar', 'device_password', 'device_password_policy', 'password_grants', 'password_clipboard', 'password_clipboard_stub']:
+            for name in ['session_work_groups', 'session_work_groups_ui', 'work_group_origin', 'organization_choices', 'compact_session_toolbar', 'organization_api', 'organization_store', 'organization_editor', 'session_organization', 'organization_toolbar', 'device_password', 'device_password_policy', 'password_grants', 'title_cache']:
                 shutil.copyfile(Path(__file__).with_name(name+'.dart'), root/f'lib/models/rdgen_{name}.dart')
             shutil.copyfile(Path(__file__).with_name('session_work_groups_widget_test.dart'), root/'test/picker_test.dart')
             shutil.copyfile(Path(__file__).with_name('compact_session_toolbar_test.dart'), root/'test/toolbar_test.dart')
@@ -121,7 +123,7 @@ class SessionWorkGroupTests(unittest.TestCase):
                 upstream = Path(upstream_directory)
                 repo = Path(os.environ.get('RUSTDESK_TEST_SOURCE', Path(__file__).resolve().parents[2]/'rustdesk'))
                 data = subprocess.check_output(['git', '-c', f'safe.directory={repo.as_posix()}',
-                    '-C', str(repo), 'archive', os.environ.get('RUSTDESK_TEST_REF', '1.5.1'), 'flutter/lib', 'src/lang'])
+                    '-C', str(repo), 'archive', os.environ.get('RUSTDESK_TEST_REF', 'HEAD'), 'flutter/lib', 'src/lang'])
                 with tarfile.open(fileobj=io.BytesIO(data)) as archive:
                     archive.extractall(upstream, filter='data')
                 apply(upstream)
@@ -131,9 +133,10 @@ class SessionWorkGroupTests(unittest.TestCase):
             spec.write_text(spec.read_text(encoding='utf-8').replace('dev_dependencies:',
                 '  get: 4.6.6\n  flutter_svg: 2.0.10+1\ndev_dependencies:'), encoding='utf-8')
             (root/'lib/models/platform_model.dart').write_text('''class _Bind {
-  String mainGetLocalOption({required String key}) => '';
+  final options = <String,String>{};
+  String mainGetLocalOption({required String key}) => options[key] ?? '';
   Future<String> mainGetApiServer() async => 'https://console.test';
-  Future<void> mainSetLocalOption({required String key, required String value}) async {}
+  Future<void> mainSetLocalOption({required String key, required String value}) async { options[key] = value; }
 }
 final bind = _Bind();
 ''', encoding='utf-8')

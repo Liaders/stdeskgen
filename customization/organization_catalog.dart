@@ -9,6 +9,18 @@ class WorkOrganization {
   String get selectionKey => id?.toString() ?? name;
 }
 
+Map<String, Set<int>> indexDeviceOrganizations(Iterable<WorkOrganization> rows) {
+  final byPeer = <String, Set<int>>{};
+  for (final group in rows) {
+    final key = group.id;
+    if (key == null) continue;
+    for (final id in group.peerIds) {
+      (byPeer[id] ??= <int>{}).add(key);
+    }
+  }
+  return byPeer;
+}
+
 // Display snapshots do not authorize connections or organization assignments.
 List<WorkOrganization>? readWorkOrganizationCache(Object? value) {
   if (value is! List) return null;

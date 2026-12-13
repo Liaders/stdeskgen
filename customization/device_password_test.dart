@@ -11,6 +11,41 @@ import '../lib/models/rdgen_device_password.dart';
 import '../lib/models/rdgen_password_grants.dart';
 
 void main() {
+  test('Windows reuse one in-flight policy and reject a different account', () async {
+    const url = 'https://console.test';
+    final options = {'access_token': 'a'};
+    final pending = Completer<http.Response>();
+    var requests = 0;
+    RdgenPasswordPolicies window() => RdgenPasswordPolicies(
+      getOption: (key) => options[key] ?? '',
+      setOption: (key, value) async { options[key] = value; },
+      currentServer: () async => url,
+      clientFactory: () => MockClient((_) { requests++; return pending.future; }));
+    final main = window();
+    await main.acceptCapabilities('a', url, {'version': 1, 'policy_version': 1});
+    final remote = window()..fromMainWindow = main.handleWindowRequest;
+    final launch = main.load('123'), prompt = remote.load('123');
+    pending.complete(http.Response('{"version":1,"has_saved_password":false,"can_reveal":true}', 200));
+    await Future.wait([launch, prompt]);
+    await remote.load('123');
+    matcher.expect(requests, 1);
+    options['access_token'] = 'b';
+    matcher.expect((await remote.load('123')).canReveal, isFalse);
+  });
+
+  test('Fresh policy clears the stale key and preserves other devices', () async {
+    final model = RdgenDevicePasswords(currentToken: () => 'token',
+      currentServer: () async => 'https://console.test');
+    model.accept('token', 'https://console.test', [{
+      'device_passwords': {'version': 1, 'can_see_presence': true, 'can_reveal': true},
+      'data': [{'id': '123', 'has_saved_password': true}, {'id': '456', 'has_saved_password': true}]
+    }]);
+    model.applyDevicePresence('123', const RdgenPasswordPolicy(hasSavedPassword: false));
+    matcher.expect(model.has('123'), isFalse);
+    matcher.expect(model.canConnect('123'), isFalse);
+    matcher.expect(model.canConnect('456'), isTrue);
+  });
+
   testWidgets('Remote acceptance dismisses identity prompts and stops late server-password login',
       (tester) async {
     for (final showPrompt in [true, false]) {
@@ -95,8 +130,6 @@ void main() {
       final model = RdgenDevicePasswords(
         currentToken: () => token, currentServer: () async => server,
         grantTransport: broker.handle,
-        clipboardSupported: () => true,
-        writePassword: (_) async => true,
         requestOverride: (request) async {
           if (request.url.path.endsWith('/password-confirmations')) {
             confirmations++;
@@ -119,7 +152,7 @@ void main() {
       return model;
     }
     final first = window();
-    final firstRead = first.copy(context, '123');
+    final firstRead = first.loginSession(context, '123', (_) async {});
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'account secret');
     await tester.tap(find.text('Remember until end of day'));
@@ -131,7 +164,7 @@ void main() {
     await second.prepareDevice('123', const RdgenPasswordPolicy(
       hasSavedPassword: true, canReveal: true, rememberUntilEndOfDay: true));
     matcher.expect(second.hasRememberedConfirmation, isTrue);
-    await second.copy(context, '123');
+    await second.loginSession(context, '123', (_) async {});
     matcher.expect(confirmations, 1);
     matcher.expect(reads, 3);
     matcher.expect(find.byType(AlertDialog), findsNothing);
@@ -499,13 +532,18 @@ void main() {
     await model.queueSave('cancelled', '123', 'wrong', true);
     matcher.expect(writes, 0);
     model.discardSave('cancelled');
-    await model.completeSave(context, 'cancelled');
+    await model.completeSave(context, 'cancelled', passwordVerified: true);
     matcher.expect(writes, 0);
+    for (final evidence in [null, '{}', '{"rdgen_password_verified":false}', 'broken']) {
+      await model.queueSave('click', '123', 'unverified', true);
+      await model.completeSave(context, 'click', passwordVerified: rdgenVerifiedDevicePassword(evidence));
+      matcher.expect(writes, 0);
+    }
     await model.queueSave('success', '123', ' exact secret ', true);
     matcher.expect(writes, 0);
-    await model.completeSave(context, 'success');
+    await model.completeSave(context, 'success', passwordVerified: true);
     matcher.expect(writes, 1);
-    await model.completeSave(context, 'success');
+    await model.completeSave(context, 'success', passwordVerified: true);
     matcher.expect(writes, 1);
   });
   testWidgets(
@@ -551,15 +589,15 @@ void main() {
     await model.queueSave('session', '123', 'device secret', true,
         accountPassword: ' account secret ', rememberDay: true);
     matcher.expect(requests, isEmpty);
-    await model.completeSave(context, 'session');
+    await model.completeSave(context, 'session', passwordVerified: true);
     matcher.expect(requests.length, 3);
     matcher.expect(find.byType(AlertDialog), findsNothing);
     matcher.expect(find.byType(SimpleDialog), findsNothing);
-    await model.completeSave(context, 'session');
+    await model.completeSave(context, 'session', passwordVerified: true);
     matcher.expect(requests.length, 3);
     matcher.expect(model.hasRememberedConfirmation, isTrue);
     await model.queueSave('next', '123', 'device secret', true);
-    await model.completeSave(context, 'next');
+    await model.completeSave(context, 'next', passwordVerified: true);
     matcher.expect(requests.length, 4);
     model.reset();
     matcher.expect(model.hasRememberedConfirmation, isFalse);
@@ -567,7 +605,6 @@ void main() {
   testWidgets(
       'A single key click shows information without revealing a password or connecting',
       (tester) async {
-    var connects = 0;
     var requests = 0;
     final options = {'user_info': '{"name":"operator"}', 'access_token': 'token'};
     final model = RdgenDevicePasswords(
@@ -577,12 +614,6 @@ void main() {
           currentServer: () async => 'https://console.test'),
         currentToken: () => 'token',
         currentServer: () async => 'https://console.test',
-        writePassword: (_) async => throw StateError('must not copy'),
-        connectPassword: (context, id, password) async {
-          matcher.expect(id, '123');
-          matcher.expect(password, ' exact secret ');
-          connects++;
-        },
         requestOverride: (_) async {
           requests++;
           return http.Response('{"password":" exact secret "}', 200);
@@ -611,7 +642,6 @@ void main() {
     await tester.tap(find.byType(IconButton));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
-    matcher.expect(connects, 0);
     matcher.expect(requests, 0);
     matcher.expect(find.text('Password saved on server'), findsOneWidget);
     matcher.expect(find.text('Connect using password from server'), findsOneWidget);
@@ -632,7 +662,6 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     matcher.expect(await model.automaticEnabled('123'), isFalse);
-    matcher.expect(connects, 0);
     matcher.expect(requests, 0);
   });
   testWidgets('Double clicking a password key never activates the device card',
@@ -671,7 +700,7 @@ void main() {
     await tester.pumpAndSettle();
   });
   testWidgets(
-      'Account confirmation resumes the original copy and reuses only the in-memory grant',
+      'Account confirmation resumes the original login and reuses only the in-memory grant',
       (tester) async {
     late BuildContext context;
     await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
@@ -684,12 +713,6 @@ void main() {
     final model = RdgenDevicePasswords(
         currentToken: () => 'token',
         currentServer: () async => 'https://console.test',
-        clipboardSupported: () => true,
-        writePassword: (secret) async {
-          matcher.expect(secret, ' exact secret ');
-          writes++;
-          return true;
-        },
         requestOverride: (request) async {
           if (request.url.path.endsWith('/password-confirmations')) {
             confirmations++;
@@ -729,14 +752,14 @@ void main() {
         ],
       }
     ]);
-    final copying = model.copy(context, '123');
+    final copying = model.loginSession(context, '123', (_) async { writes++; });
     await tester.pumpAndSettle();
     matcher.expect(find.text('Account password'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'personal-password');
     await tester.tap(find.widgetWithText(ElevatedButton, 'Confirm'));
     await tester.pumpAndSettle();
     await copying;
-    final again = model.copy(context, '123');
+    final again = model.loginSession(context, '123', (_) async { writes++; });
     await tester.pumpAndSettle();
     await again;
     matcher.expect(writes, 2);
@@ -746,7 +769,7 @@ void main() {
     matcher.expect(model.has('123'), false);
   });
   testWidgets(
-      'A pending reveal is single flight and a previous account cannot change clipboard',
+      'A pending reveal is single flight and a previous account cannot consume the device password',
       (tester) async {
     late BuildContext context;
     await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
@@ -760,11 +783,6 @@ void main() {
     final model = RdgenDevicePasswords(
         currentToken: () => token,
         currentServer: () async => 'https://console.test/prefix',
-        clipboardSupported: () => true,
-        writePassword: (secret) async {
-          writes++;
-          return true;
-        },
         requestOverride: (request) async {
           requests++;
           matcher.expect(request.url.path,
@@ -792,9 +810,9 @@ void main() {
       }
     ]);
     matcher.expect(model.page('000123')!.path, '/prefix/devices/42');
-    final copying = model.copy(context, '000123');
+    final copying = model.loginSession(context, '000123', (_) async { writes++; });
     await tester.pump();
-    await model.copy(context, '000123');
+    await model.loginSession(context, '000123', (_) async { writes++; });
     matcher.expect(requests, 1);
     token = 'second';
     response.complete(http.Response('{"password":"never-copy"}', 200));

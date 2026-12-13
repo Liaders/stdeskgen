@@ -1,6 +1,6 @@
 import json
 from customization.profile import validate_profile
-from customization.versioning import SUPPORTED_BASES
+from customization.versioning import DEFAULT_BASE, SUPPORTED_BASES
 from updates.config import validate as validate_update_config
 import os
 import re
@@ -63,7 +63,7 @@ def validate_generate_params(data):
     choice_validations = {
         'platform': (PLATFORM_CHOICES, 'windows'),
         'android_architecture': (['all','arm64','armv7','x64'],'all'),
-        'version': (VERSION_CHOICES, '1.5.0'),
+        'version': (VERSION_CHOICES, DEFAULT_BASE),
         'direction': (DIRECTION_CHOICES, 'both'),
         'installation': (INSTALLATION_CHOICES, 'installationY'),
         'settings': (SETTINGS_CHOICES, 'settingsY'),

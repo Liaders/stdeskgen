@@ -31,7 +31,7 @@ class UpdateChannelTests(SimpleTestCase):
     def test_channel_enables_updates_by_default_and_respects_explicit_setting(self, dispatch):
         import base64
         for version, manual, expected in (('1.5.0', '', 'Y'), ('1.5.1', '', 'Y'), ('1.5.3', '', 'Y'), ('1.5.1', 'allow-auto-update=N', 'N'), ('1.5.3', 'allow-auto-update=N', 'N')):
-            result = generate_custom_client({'exename': 'StatusDesk', 'version': version, 'updates_config': self.config, 'defaultManual': manual}, 'http://127.0.0.1:8765')
+            result = generate_custom_client({'exename': 'StatusDesk', 'version': version, 'platform': 'windows' if version == '1.5.3' else 'windows-x86', 'updates_config': self.config, 'defaultManual': manual}, 'http://127.0.0.1:8765')
             self.assertTrue(result['success'])
             custom = json.loads(base64.b64decode(dispatch.call_args.args[0]['custom']))
             self.assertEqual(custom['default-settings']['allow-auto-update'], expected)
@@ -50,7 +50,7 @@ class UpdateChannelTests(SimpleTestCase):
     def test_default_channel_and_explicit_opt_out(self, dispatch):
         import base64
         for platform in ('windows','windows-x86'):
-            result=generate_custom_client({'exename':'Test','platform':platform,'version':'1.5.1'},'http://127.0.0.1:8765')
+            result=generate_custom_client({'exename':'Test','platform':platform,'version':'1.5.1' if platform == 'windows-x86' else '1.5.3'},'http://127.0.0.1:8765')
             self.assertTrue(result['success'])
             config=json.loads(base64.b64decode(dispatch.call_args.args[0]['stdesk_update_b64']))
             self.assertEqual(config['channel'],'stable')

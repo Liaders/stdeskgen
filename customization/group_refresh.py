@@ -81,6 +81,10 @@ import 'rdgen_device_refresh.dart';""")
     if (isDesktop) rdgenOrganizations.reset();
     groupLoadError""", 1)
     edits[path] = source
+    if 'Peer? rdgenPeerById(' not in edits[path]:
+        from session_titles import add_peer_index
+        add_peer_index(replace, model)
+        source = edits[path]
     # Keep the mobile sequence unchanged; desktop requests have independent URLs.
     start = source.index('    List<DeviceGroupPayload> tmpDeviceGroups =')
     end = source.index('    if (isDesktop && (_rdgenToken', start)
@@ -136,16 +140,16 @@ import 'rdgen_device_refresh.dart';""")
       await rdgenOrganizations.refreshDevice(id);
       // Assignment can make a previously inaccessible device visible. Reload
       // the authorized peers only in that case; keep the organization catalog.
-      if (!peers.any((p) => p.id == id)) await pull(force: true);
-      final peer = peers.where((p) => p.id == id).toList();
+      if (rdgenPeerById(id) == null) await pull(force: true);
+      final peer = rdgenPeerById(id);
       try {
-        if (peer.isNotEmpty) {
+        if (peer != null) {
           final alias = await rdgenOrganizations.readAlias(id);
-          if (alias != null) peer.single.alias = alias;
+          if (alias != null) peer.alias = alias;
         }
       } finally {
         peers.refresh();
-        _callbackPeerUpdate();
+        _callbackPeerUpdate(changedId: id);
         _saveCache();
         platformFFI.tryHandle({'name': LoadEvent.group});
       }
@@ -165,12 +169,11 @@ import 'rdgen_device_refresh.dart';""")
     text = text.replace('groupModel.pull(force: hint == null)',
         'groupModel.pull(force: hint == null, rdgenCatalog: hint == null)')
     edits[page] = text
-    if android:
-        # _rdgenServer and _rdgenToken describe the snapshot, including while
-        # an await is yielding to a server switch or a logout.
-        replace(model, "import 'rdgen_group_refresh.dart';",
-                "import 'rdgen_group_refresh.dart';\nimport 'package:crypto/crypto.dart' show sha256;")
-        replace(model, '  String? _rdgenServer;', '''  String? _rdgenServer;
+    # _rdgenServer and _rdgenToken describe the snapshot, including while
+    # an await is yielding to a server switch or a logout.
+    replace(model, "import 'rdgen_group_refresh.dart';",
+            "import 'rdgen_group_refresh.dart';\nimport 'package:crypto/crypto.dart' show sha256;")
+    replace(model, '  String? _rdgenServer;', '''  String? _rdgenServer;
   String _rdgenOwner = '';
 
   String _rdgenCacheKey(String server, String owner) {
@@ -178,17 +181,19 @@ import 'rdgen_device_refresh.dart';""")
     return 'rdgen-accessible-cache-v2-${sha256.convert(identity)}';
   }
   String _rdgenSessionStamp(String token) => sha256.convert(utf8.encode(token)).toString();''')
-        replace('flutter/pubspec.yaml', '\ndependencies:\n', '\ndependencies:\n  crypto: ^3.0.0\n')
-        replace(model, "    return _rdgenRefresh.run('$server\\n$token',", '''    final owner = gFFI.userModel.userName.value;
+    pub = root/'flutter/pubspec.yaml'
+    if pub.exists() and '\n  crypto:' not in edits.get(pub, pub.read_text(encoding='utf-8')):
+        replace('flutter/pubspec.yaml', '\ndependencies:\n', '\ndependencies:\n  crypto: ^3.0.3\n')
+    replace(model, "    return _rdgenRefresh.run('$server\\n$token',", '''    final owner = gFFI.userModel.userName.value;
     if (owner.isEmpty || token.isEmpty) return;
     return _rdgenRefresh.run(jsonEncode([server, owner, token]),''')
-        replace(model, '      _rdgenToken = token;', '''      if (token != bind.mainGetLocalOption(key: 'access_token') ||
+    replace(model, '      _rdgenToken = token;', '''      if (token != bind.mainGetLocalOption(key: 'access_token') ||
           owner != gFFI.userModel.userName.value || server != await bind.mainGetApiServer()) return;
       _rdgenOwner = owner;
       _rdgenToken = token;''')
-        replace(model, '      final changed = _rdgenToken != token || _rdgenServer != server;',
-                '      final changed = _rdgenToken != token || _rdgenServer != server || _rdgenOwner != owner;')
-        replace(model, '    if (_statusCode == 401) {\n      gFFI.userModel.reset', '''    if (_statusCode == 401) {
+    replace(model, '      final changed = _rdgenToken != token || _rdgenServer != server;',
+            '      final changed = _rdgenToken != token || _rdgenServer != server || _rdgenOwner != owner;')
+    replace(model, '    if (_statusCode == 401) {\n      gFFI.userModel.reset', '''    if (_statusCode == 401) {
       final server = _rdgenServer;
       final rejected = _rdgenToken;
       if (server != null && _rdgenOwner.isNotEmpty) {
@@ -197,7 +202,7 @@ import 'rdgen_device_refresh.dart';""")
       if (rejected != bind.mainGetLocalOption(key: 'access_token') ||
           server != await bind.mainGetApiServer()) return;
       gFFI.userModel.reset''')
-        replace(model, "      if (isDesktop) {\n        unawaited(bind.mainSetLocalOption(key: 'rdgen-accessible-cache-v1',", '''      if (isDesktop) {
+    replace(model, "      if (isDesktop) {\n        unawaited(bind.mainSetLocalOption(key: 'rdgen-accessible-cache-v1',", '''      if (isDesktop) {
         final server = _rdgenServer;
         final token = _rdgenToken;
         if (server == null || token == null || token.isEmpty || _rdgenOwner.isEmpty ||
@@ -206,7 +211,7 @@ import 'rdgen_device_refresh.dart';""")
         map.remove('access_token');
         map['rdgen_session'] = _rdgenSessionStamp(token);
         unawaited(bind.mainSetLocalOption(key: _rdgenCacheKey(server, _rdgenOwner),''')
-        replace(model, """      final cache = isDesktop
+    replace(model, """      final cache = isDesktop
           ? bind.mainGetLocalOption(key: 'rdgen-accessible-cache-v1')
           : await bind.mainLoadGroup();""", """      final server = await bind.mainGetApiServer();
       final owner = gFFI.userModel.userName.value;
@@ -216,20 +221,32 @@ import 'rdgen_device_refresh.dart';""")
       final legacy = cache.isEmpty;
       if (legacy) cache = bind.mainGetLocalOption(key: 'rdgen-accessible-cache-v1');
       if (cache.isEmpty) return;""")
-        replace(model, """      if (data == null || data['access_token'] != access_token) return;
+    replace(model, """      if (data == null || data['access_token'] != access_token) return;
       if (isDesktop && (data['rdgen_server'] != await bind.mainGetApiServer() ||
-          access_token != bind.mainGetLocalOption(key: 'access_token'))) return;""", """      if (data is! Map || data['rdgen_server'] != server ||
-          server != await bind.mainGetApiServer() || owner != gFFI.userModel.userName.value ||
+          access_token != bind.mainGetLocalOption(key: 'access_token'))) return;""", """      if (server != await bind.mainGetApiServer() || owner != gFFI.userModel.userName.value ||
           access_token != bind.mainGetLocalOption(key: 'access_token')) return;
       final stamp = _rdgenSessionStamp(access_token);
-      if (legacy ? data['access_token'] != access_token : data['rdgen_session'] != stamp) return;
+      if (data is! Map || data['rdgen_server'] != server ||
+          (legacy ? data['access_token'] != access_token : data['rdgen_session'] != stamp)) {
+        if (legacy) await bind.mainSetLocalOption(key: 'rdgen-accessible-cache-v1', value: '');
+        return;
+      }
       _rdgenToken = access_token;
       _rdgenServer = server;
-      _rdgenOwner = owner;""")
-        replace(model, "    if (isDesktop) await bind.mainSetLocalOption(key: 'rdgen-accessible-cache-v1', value: '');", """    _rdgenOwner = '';
+      _rdgenOwner = owner;
+      if (legacy) {
+        data.remove('access_token');
+        data['rdgen_session'] = stamp;
+        await bind.mainSetLocalOption(key: key, value: jsonEncode(data));
+        await bind.mainSetLocalOption(key: 'rdgen-accessible-cache-v1', value: '');
+        if (access_token != bind.mainGetLocalOption(key: 'access_token') ||
+            owner != gFFI.userModel.userName.value || server != await bind.mainGetApiServer()) return;
+      }""")
+    replace(model, "    if (isDesktop) await bind.mainSetLocalOption(key: 'rdgen-accessible-cache-v1', value: '');", """    _rdgenOwner = '';
     _rdgenServer = null;
     _rdgenToken = null;
     groupLoading.value = false;""")
+    if android:
         edits[path] = edits[path].replace('isDesktop', '(isDesktop || isAndroid)')
         user = root/'flutter/lib/models/user_model.dart'
         edits[user] = edits[user].replace('if (isDesktop) unawaited(gFFI.groupModel.loadCache())',

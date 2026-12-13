@@ -110,7 +110,8 @@ def apply(root, version, profile, check=False, desktop_navigation=True, android_
             raise ValueError("UI name resolver already exists")
         edits[target] = resolver.read_text(encoding="utf-8")
         replace(model, "import 'dart:convert';", "import 'dart:convert';\nimport 'rdgen_device_display_name.dart';")
-        replace(model, "                final peer = PeerPayload.toPeer(peerPayload);", """                final peer = PeerPayload.toPeer(peerPayload);
+        if "peer.alias = p['alias']" not in edits[root/model]:
+            replace(model, "                final peer = PeerPayload.toPeer(peerPayload);", """                final peer = PeerPayload.toPeer(peerPayload);
                 peer.alias = p['alias'] is String ? (p['alias'] as String).trim() : '';""")
         replace(model, "'peers': peers.map((e) => e.toGroupCacheJson()).toList()", "'peers': peers.map((e) => e.toGroupCacheJson()..['alias'] = e.alias).toList()")
         replace(model, "  late final Peers peersModel;", """  final Map<String, String> deviceUserNames = {};

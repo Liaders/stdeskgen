@@ -17,6 +17,7 @@ from django.conf import settings as _settings
 from django.db.models import Q
 from .forms import GenerateForm
 from customization.profile import validate_profile
+from customization.versioning import DEFAULT_BASE, SUPPORTED_BASES
 from .models import GithubRun
 from PIL import Image
 from urllib.parse import quote
@@ -49,14 +50,16 @@ def generate_custom_client(params, full_url):
     user_secret = params.get('sh_secret_field', '')
     selfhosted = (_settings.SH_SECRET == user_secret)
     platform = params.get('platform', 'windows')
-    version = params.get('version', '1.5.0')
+    version = params.get('version', DEFAULT_BASE)
+    if platform in ('windows', 'linux', 'macos', 'android') and version != DEFAULT_BASE:
+        return {'success': False, 'error': f'Для этой платформы выберите RustDesk {DEFAULT_BASE}.', 'status_code': 400}
     try:
         ui_profile = validate_profile(params.get('ui_profile'), version, platform, selfhosted)
     except ValueError as exc:
         return {'success': False, 'error': str(exc), 'status_code': 400}
     local_mode = _settings.LOCAL_GITHUB_BUILD
-    if local_mode and (platform not in ('windows', 'windows-x86', 'linux', 'macos', 'android') or version not in ('1.5.0','1.5.1','1.5.3') or params.get('sh_secret_field')):
-        return {'success': False, 'error': 'Local GitHub builds support Windows, Linux, macOS and Android with RustDesk 1.5.0/1.5.1/1.5.3.', 'status_code': 400}
+    if local_mode and (platform not in ('windows', 'windows-x86', 'linux', 'macos', 'android') or version not in SUPPORTED_BASES or params.get('sh_secret_field')):
+        return {'success': False, 'error': 'Для новых клиентов выберите RustDesk 1.5.3. Предыдущие базы доступны для Windows x86.', 'status_code': 400}
     from updates.config import validate as validate_update_config
     try:
         raw_updates = params.get('updates_config')
@@ -218,6 +221,9 @@ def generate_custom_client(params, full_url):
         decodedCustom['app-name'] = appname_display
     decodedCustom['override-settings'] = {}
     decodedCustom['default-settings'] = {}
+    if params.get('apiServer'):
+        # RustDesk chooses ws/wss from this option, independently of its compiled API URL.
+        decodedCustom['default-settings']['api-server'] = apiServer
     if permPass != "":
         decodedCustom['password'] = permPass
     if theme != "system":
@@ -490,6 +496,8 @@ def generator_view(request):
             posted['ui_profile'] = posted.get('batch_ui_profile', posted.get('ui_profile', ''))
             posted['auto_update_enabled'] = posted.get('batch_auto_update_enabled', '')
         form = GenerateForm(posted, request.FILES)
+        if batch and posted.get('version') != DEFAULT_BASE:
+            form.add_error('version', f'Для сборки всех клиентов выберите RustDesk {DEFAULT_BASE}.')
         if form.is_valid():
             params = form.cleaned_data
             full_url = f"{_settings.PROTOCOL}://{request.get_host()}" if _settings.GENURL else f"{_settings.PROTOCOL}://{request.get_host()}"

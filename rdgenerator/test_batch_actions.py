@@ -17,7 +17,7 @@ class BatchActionTests(SimpleTestCase):
         for name,field in GenerateForm().fields.items():
             if field.initial is not None: data[name]='on' if field.initial is True else field.initial
             elif field.required and hasattr(field,'choices'): data[name]=next(iter(field.choices))[0]
-        return {**data,'exename':'Test','version':'1.5.0','build_number':3,'platform':'windows-x86',
+        return {**data,'exename':'Test','version':'1.5.3','build_number':3,'platform':'windows-x86',
                 'build_scope':'all','batch_auto_update_enabled':'on',
                 'batch_ui_profile':json.dumps({'schema_version':1,'colleagues':True})}
 
@@ -30,7 +30,7 @@ class BatchActionTests(SimpleTestCase):
             self.assertEqual(page.status_code,200)
             self.assertContains(page,'Test dispatch failure')
             self.assertEqual([c.kwargs['platform'] for c in send.call_args_list],['windows','windows-x86','linux','macos','android'])
-            self.assertTrue(all(c.args[3]=='1.5.0.3' for c in send.call_args_list))
+            self.assertTrue(all(c.args[3]=='1.5.3.3' for c in send.call_args_list))
             for call in send.call_args_list:
                 self.assertEqual('ui_profile_b64' in call.args[0],call.kwargs['platform'] not in ('windows-x86','android'))
                 self.assertEqual('stdesk_update_b64' in call.args[0],call.kwargs['platform'] in ('windows','windows-x86'))
