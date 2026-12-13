@@ -103,7 +103,7 @@ void main() {
         clientFactory: () => MockClient((_) async => http.Response(
             '{"version":1,"is_owned":false,"can_save":true,"can_reveal":true}', 200)));
     await policies.acceptCapabilities(
-        'token', 'https://console.test', {'version': 1, 'policy_version': 1});
+        'token', 'https://console.test', {'version': 1, 'policy_version': 1, 'remember_until_end_of_day_supported': true});
     final requests = <http.Request>[];
     final model = RdgenDevicePasswords(
         policies: policies,
@@ -113,11 +113,11 @@ void main() {
           requests.add(request);
           if (request.url.path.endsWith('/password-confirmations')) {
             matcher.expect(jsonDecode(request.body),
-                {'method': 'password', 'password': ' account secret '});
+                {'method': 'password', 'password': ' account secret ', 'remember_until_end_of_day': true});
             return http.Response(jsonEncode({
               'grant': 'confirmed',
-              'expires_in': 300,
-              'expires_at': DateTime.now().toUtc().add(const Duration(minutes: 5)).toIso8601String(),
+              'expires_in': 14400,
+              'expires_at': DateTime.now().toUtc().add(const Duration(hours: 4)).toIso8601String(),
             }), 200);
           }
           matcher.expect(jsonDecode(request.body), {'password': 'device secret'});
@@ -128,7 +128,7 @@ void main() {
           return http.Response('{"saved":true}', 200);
         });
     await model.queueSave('session', '123', 'device secret', true,
-        accountPassword: ' account secret ');
+        accountPassword: ' account secret ', rememberDay: true);
     matcher.expect(requests, isEmpty);
     await model.completeSave(context, 'session');
     matcher.expect(requests.length, 3);
@@ -136,6 +136,12 @@ void main() {
     matcher.expect(find.byType(SimpleDialog), findsNothing);
     await model.completeSave(context, 'session');
     matcher.expect(requests.length, 3);
+    matcher.expect(model.hasRememberedConfirmation, isTrue);
+    await model.queueSave('next', '123', 'device secret', true);
+    await model.completeSave(context, 'next');
+    matcher.expect(requests.length, 4);
+    model.reset();
+    matcher.expect(model.hasRememberedConfirmation, isFalse);
   });
   testWidgets(
       'Key connects with the exact secret and never writes to the clipboard',

@@ -45,7 +45,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
             (() => bind.mainGetLocalOption(key: 'access_token')),
         currentServer = currentServer ?? (() => bind.mainGetApiServer());
   final Map<String, Map<String, dynamic>> _devices = {};
-  final Map<String, ({String id, String password, String token, String server, String? accountPassword})>
+  final Map<String, ({String id, String password, String token, String server, String? accountPassword, bool rememberDay})>
       _pendingSaves = {};
   String _token = '', _server = '';
   String? _grant;
@@ -53,9 +53,15 @@ class RdgenDevicePasswords extends ChangeNotifier {
   int _generation = 0;
   DateTime? _expires, _retryAt;
   bool see = false, reveal = false, open = false;
+  bool rememberDaySupported = false;
+  bool _rememberedDay = false;
+  bool get hasRememberedConfirmation => authorized && _rememberedDay &&
+      _grant != null && _expires != null && DateTime.now().isBefore(_expires!);
   void reset() {
     _generation++;
     _grant = null;
+    _rememberedDay = false;
+    rememberDaySupported = false;
     _expires = null;
     _retryAt = null;
     _token = '';
@@ -89,6 +95,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
     _server = server;
     _devices.clear();
     see = valid && caps['can_see_presence'] == true;
+    rememberDaySupported = valid && caps['remember_until_end_of_day_supported'] == true;
     reveal = valid && caps['can_reveal'] == true;
     open = valid && caps['can_open_device_page'] == true;
     if (valid)
@@ -146,14 +153,14 @@ class RdgenDevicePasswords extends ChangeNotifier {
 
   Future<void> queueSave(
       String session, String id, String password, bool save,
-      {String? accountPassword}) async {
+      {String? accountPassword, bool rememberDay = false}) async {
     _pendingSaves.remove(session);
     if (!save) return;
     final token = currentToken(), server = await currentServer();
     if (token.isNotEmpty)
       _pendingSaves[session] =
           (id: id, password: password, token: token, server: server,
-            accountPassword: accountPassword);
+            accountPassword: accountPassword, rememberDay: rememberDay);
   }
 
   void discardSave(String session) => _pendingSaves.remove(session);
@@ -172,7 +179,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
       _server = pending.server;
     }
     await _use(context, pending.id, (_) async {}, saving: pending.password,
-        accountPassword: pending.accountPassword);
+        accountPassword: pending.accountPassword, rememberDay: pending.rememberDay,
+        rememberSupported: policy.rememberUntilEndOfDay);
   }
 
   // Retained for a possible future clipboard action. The key starts a connection.
@@ -185,7 +193,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
 
   Future<void> _use(
       BuildContext context, String id, Future<void> Function(String) consume,
-      {bool requiresClipboard = false, String? saving, String? accountPassword}) async {
+      {bool requiresClipboard = false, String? saving, String? accountPassword,
+       bool rememberDay = false, bool? rememberSupported}) async {
     if (_busy || (saving == null && !has(id))) return;
     if (saving == null && !reveal) {
       _busy = true;
@@ -324,15 +333,25 @@ class RdgenDevicePasswords extends ChangeNotifier {
         }
         if (method == null) return;
         http.Response confirmation;
+        final canRemember = rememberSupported ?? rememberDaySupported;
         if (method == 'password') {
           if (!context.mounted) return;
-          final password = accountPassword ?? await _askPassword(context);
+          String? password = accountPassword;
+          if (password == null) {
+            final entered = await showDialog<({String password, bool rememberDay})>(
+                context: context, builder: (_) => _PasswordPrompt(canRemember: canRemember));
+            if (entered == null) return;
+            password = entered.password;
+            rememberDay = entered.rememberDay;
+          }
           if (password == null) return;
           confirmation = await post('password-confirmations',
-              {'method': 'password', 'password': password});
+              {'method': 'password', 'password': password,
+                if (canRemember) 'remember_until_end_of_day': rememberDay});
         } else if (method == 'oidc') {
           final start =
-              await post('password-confirmations', {'method': 'oidc'});
+              await post('password-confirmations', {'method': 'oidc',
+                if (canRemember) 'remember_until_end_of_day': rememberDay});
           require(start, 202);
           final data = decode(start),
               url = Uri.tryParse(decode(start)['browser_url'] as String? ?? '');
@@ -416,8 +435,9 @@ class RdgenDevicePasswords extends ChangeNotifier {
             data['expires_in'] is! int) throw StateError('unavailable');
         if (!await current(token, server)) return;
         _grant = data['grant'] as String;
+        _rememberedDay = canRemember && rememberDay;
         final relative = DateTime.now()
-            .add(Duration(seconds: (data['expires_in'] as int).clamp(0, 300)));
+            .add(Duration(seconds: (data['expires_in'] as int).clamp(0, _rememberedDay ? 90000 : 300)));
         _expires = expiration.isBefore(relative) ? expiration : relative;
         response = await operation();
       }
@@ -469,17 +489,16 @@ class RdgenDevicePasswords extends ChangeNotifier {
   }
 }
 
-Future<String?> _askPassword(BuildContext context) => showDialog<String>(
-    context: context, builder: (_) => const _PasswordPrompt());
-
 class _PasswordPrompt extends StatefulWidget {
-  const _PasswordPrompt();
+  final bool canRemember;
+  const _PasswordPrompt({this.canRemember = false});
   @override
   State<_PasswordPrompt> createState() => _PasswordPromptState();
 }
 
 class _PasswordPromptState extends State<_PasswordPrompt> {
   final controller = TextEditingController();
+  bool rememberDay = false;
   @override
   void dispose() {
     controller.clear();
@@ -492,20 +511,28 @@ class _PasswordPromptState extends State<_PasswordPrompt> {
           title: Text(translate('Confirm your identity')),
           content: SizedBox(
               width: 420,
-              child: TextField(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [TextField(
                   controller: controller,
                   obscureText: true,
                   autofocus: true,
                   autocorrect: false,
                   enableSuggestions: false,
                   decoration: InputDecoration(
-                      labelText: translate('Account password')))),
+                      labelText: translate('Account password'))),
+                if (widget.canRemember) CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(translate('Remember until end of day')),
+                  value: rememberDay,
+                  onChanged: (value) => setState(() => rememberDay = value == true)),
+              ])),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: Text(translate('Cancel'))),
             ElevatedButton(
-                onPressed: () => Navigator.pop(context, controller.text),
+                onPressed: () => Navigator.pop(context,
+                    (password: controller.text, rememberDay: rememberDay)),
                 child: Text(translate('Confirm')))
           ]);
 }

@@ -117,16 +117,18 @@ def _apply_password_policy(root):
   var saveOnServer = false;
   var accountPassword = '';
   var accountPasswordMissing = false;
+  var rememberDay = false;
   var rememberPassword = false;""")
     patch(dialog, "  if (passwordController != null) {\n    rememberPassword =", "  if (passwordController != null && policy.owned) {\n    rememberPassword =")
     patch(dialog, '    submit() {\n      if (osUsernameController != null)', '    submit() async {\n      if (osUsernameController != null)')
     patch(dialog, "      final password = passwordController?.text.trim() ?? '';", "      final password = passwordController?.text ?? '';")
-    patch(dialog, '      gFFI.login(\n', """      if (saveOnServer && accountPassword.isEmpty) {
+    patch(dialog, '      gFFI.login(\n', """      if (saveOnServer && accountPassword.isEmpty && !rdgenDevicePasswords.hasRememberedConfirmation) {
         setState(() => accountPasswordMissing = true);
         return;
       }
       await rdgenDevicePasswords.queueSave(sessionId.toString(), passwordPeerId, password, saveOnServer,
-        accountPassword: saveOnServer ? accountPassword : null);
+        accountPassword: saveOnServer && accountPassword.isNotEmpty ? accountPassword : null,
+        rememberDay: rememberDay);
       accountPassword = '';
       gFFI.login(
 """)
@@ -144,7 +146,7 @@ def _apply_password_policy(root):
                 accountPasswordMissing = false;
                 if (!v) accountPassword = '';
               }); }),
-            if (saveOnServer)
+            if (saveOnServer && !rdgenDevicePasswords.hasRememberedConfirmation) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: TextField(
@@ -160,6 +162,10 @@ def _apply_password_policy(root):
                   },
                   onSubmitted: (_) => submit(),
                 )),
+              if (policy.rememberUntilEndOfDay)
+                rememberWidget(translate('Remember until end of day'), rememberDay,
+                  (value) => setState(() => rememberDay = value == true)),
+            ],
             Text(translate('Next time, your account password will be enough to access this device.'),
               style: Theme.of(context).textTheme.bodySmall),
           ],""")

@@ -107,6 +107,49 @@ def apply(root, edits):
     if source.count(hook) != 1: raise ValueError('Incompatible relay failure event')
     source = source.replace(hook, hook+"\n    if (type == 'error') _rdgenAutoRelay.pending = false;", 1)
     edits[model] = source
+    replace('flutter/lib/models/model.dart',
+        '      {bool? hasCancel}) async {',
+        """      {bool? hasCancel}) async {
+    if (text.contains('Failed to secure tcp: deadline has elapsed')) {
+      _timer?.cancel();
+      var retrying = false;
+      dialogManager.dismissAll();
+      dialogManager.show(tag: '$sessionId-websocket-error', (setState, close, context) =>
+        CustomAlertDialog(
+          title: Text(translate('Connection Error')),
+          content: SizedBox(width: 480, child: Column(
+            mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SelectableText('Failed to secure tcp: deadline has elapsed'),
+              const SizedBox(height: 16),
+              Text(translate('secure_tcp_vpn_tip')),
+            ])),
+          actions: [
+            TextButton(onPressed: retrying ? null : () {
+              close();
+              closeConnection();
+            }, child: Text(translate('Close'))),
+            ElevatedButton(
+              onPressed: retrying ? null : () async {
+                setState(() => retrying = true);
+                try {
+                  await bind.mainSetOption(key: 'allow-websocket', value: 'Y');
+                  await Future<void>.delayed(const Duration(milliseconds: 150));
+                  if (parent.target?.closed == false) reconnect(dialogManager, sessionId, true);
+                } catch (_) {
+                  if (context.mounted) {
+                    setState(() => retrying = false);
+                    showToast(translate('Could not enable WebSocket'));
+                  }
+                }
+              },
+              child: Text(translate('Reconnect via WebSocket'))),
+          ],
+          onCancel: closeConnection,
+        ));
+      return;
+    }
+""")
     edits[root/'flutter/lib/models/rdgen_auto_relay.dart'] = Path(__file__).with_name('auto_relay.dart').read_text(encoding='utf-8')
     language = root/'src/lang/ru.rs'
     source = edits.get(language, language.read_text(encoding='utf-8'))

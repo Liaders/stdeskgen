@@ -4,8 +4,9 @@ import 'package:crypto/crypto.dart';
 import 'platform_model.dart';
 
 class RdgenPasswordPolicy {
-  final bool owned, canSave;
-  const RdgenPasswordPolicy({this.owned = false, this.canSave = false});
+  final bool owned, canSave, rememberUntilEndOfDay;
+  const RdgenPasswordPolicy({this.owned = false, this.canSave = false,
+    this.rememberUntilEndOfDay = false});
 }
 
 // Capability metadata only. Passwords never enter this cache or local options.
@@ -35,6 +36,9 @@ class RdgenPasswordPolicies {
         caps is Map && caps['version'] == 1 && caps['policy_version'] == 1
             ? scope
             : '');
+    await setOption('rdgen-password-day-support',
+        caps is Map && caps['version'] == 1 &&
+        caps['remember_until_end_of_day_supported'] == true ? scope : '');
   }
 
   Future<RdgenPasswordPolicy> load(String id) async {
@@ -81,6 +85,7 @@ class RdgenPasswordPolicies {
           if (data is Map && data['version'] == 1) {
             result = RdgenPasswordPolicy(
                 owned: data['is_owned'] == true,
+                rememberUntilEndOfDay: getOption('rdgen-password-day-support') == scope,
                 canSave:
                     data['can_save'] == true && data['can_reveal'] == true);
           }
