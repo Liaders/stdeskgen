@@ -71,15 +71,6 @@ def apply(root):
     card='flutter/lib/common/widgets/peer_card.dart'
     path=root/card;text=path.read_text(encoding='utf-8')
     text="import '../../models/rdgen_device_password.dart';\n"+text
-    connect_anchor = '      _connectAction(context),'
-    if text.count(connect_anchor) not in (1, 5):
-        raise ValueError('Incompatible server password menu')
-    text = text.replace(connect_anchor, connect_anchor + """
-      if (isDesktop && rdgenDevicePasswords.canConnect(peer.id))
-        MenuEntryButton<String>(
-          childBuilder: (style) => Text(translate('Connect with server password'), style: style),
-          proc: () => rdgenDevicePasswords.connectDevice(context, peer.id),
-          padding: menuPadding, dismissOnClicked: true),""")
     # Fit the name and key together, preserving the existing flexible title.
     start=0
     for _ in range(2):
