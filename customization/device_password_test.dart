@@ -321,9 +321,10 @@ void main() {
     matcher.expect(model.hasRememberedConfirmation, isFalse);
   });
   testWidgets(
-      'Key connects with the exact secret and never writes to the clipboard',
+      'A single key click shows information without revealing a password or connecting',
       (tester) async {
     var connects = 0;
+    var requests = 0;
     final model = RdgenDevicePasswords(
         currentToken: () => 'token',
         currentServer: () async => 'https://console.test',
@@ -333,8 +334,10 @@ void main() {
           matcher.expect(password, ' exact secret ');
           connects++;
         },
-        requestOverride: (_) async =>
-            http.Response('{"password":" exact secret "}', 200));
+        requestOverride: (_) async {
+          requests++;
+          return http.Response('{"password":" exact secret "}', 200);
+        });
     model.accept('token', 'https://console.test', [
       {
         'device_passwords': {
@@ -359,7 +362,19 @@ void main() {
     await tester.tap(find.byType(IconButton));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
-    matcher.expect(connects, 1);
+    matcher.expect(connects, 0);
+    matcher.expect(requests, 0);
+    matcher.expect(find.text('Password saved on server'), findsOneWidget);
+    matcher.expect(find.text('Connect using password from server'), findsOneWidget);
+    matcher.expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+    matcher.expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.byType(IconButton));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    matcher.expect(find.byType(AlertDialog), findsOneWidget);
+    matcher.expect(requests, 0);
   });
   testWidgets('Double clicking a password key never activates the device card',
       (tester) async {
@@ -389,9 +404,10 @@ void main() {
     await tester.pumpAndSettle();
     matcher.expect(connections, 0);
     matcher.expect(
-        find.text('The current user cannot access saved device passwords'),
+        find.text('Password saved on server'),
         findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    matcher.expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Got it'));
     await tester.pumpAndSettle();
   });
   testWidgets(

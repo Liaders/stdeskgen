@@ -51,6 +51,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
   String _token = '', _server = '';
   String? _grant;
   bool _busy = false;
+  bool _informationOpen = false;
   int _generation = 0;
   DateTime? _expires, _retryAt;
   bool see = false, reveal = false, open = false;
@@ -130,6 +131,46 @@ class RdgenDevicePasswords extends ChangeNotifier {
   bool has(String id) =>
       authorized && see && _devices[id]?['has_saved_password'] == true;
   bool canConnect(String id) => has(id) && reveal;
+
+  Future<void> showPasswordInformation(BuildContext context, String id) async {
+    if (_informationOpen || !has(id)) return;
+    _informationOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          scrollable: true,
+          title: Row(children: [
+            Container(
+              width: 42, height: 42,
+              decoration: BoxDecoration(color: const Color(0xff3a301d),
+                borderRadius: BorderRadius.circular(11)),
+              child: const Center(child: CustomPaint(
+                size: Size(16, 16), painter: RdgenPasswordKeyPainter()))),
+            const SizedBox(width: 14),
+            Expanded(child: Text(translate('Password saved on server'))),
+          ]),
+          content: SizedBox(width: 500, child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(translate('This device has a password saved on the server.')),
+              const SizedBox(height: 18),
+              Text(translate('When connecting, choose the following option in the device password window:')),
+              const SizedBox(height: 6),
+              Text(translate('Connect using password from server'),
+                style: const TextStyle(color: Color(0xfff0c466), fontWeight: FontWeight.w600)),
+              const SizedBox(height: 18),
+              Text(translate('You may be asked to confirm your identity with your account password.')),
+            ])),
+          actions: [
+            ElevatedButton(onPressed: () => Navigator.pop(c),
+              child: Text(translate('Got it'))),
+          ]));
+    } finally {
+      _informationOpen = false;
+    }
+  }
 
   Future<void> prepareDevice(String id, RdgenPasswordPolicy policy) async {
     final token = currentToken(), server = await currentServer();
@@ -763,7 +804,7 @@ class RdgenPasswordKey extends StatelessWidget {
       builder: (context, _) {
         if (!isDesktop || !model.has(id)) return const SizedBox.shrink();
         return GestureDetector(
-            onDoubleTap: () => model.connectDevice(context, id),
+            onDoubleTap: () => model.showPasswordInformation(context, id),
             child: Padding(
               padding: const EdgeInsets.only(left: 4),
               child: SizedBox(
@@ -777,10 +818,8 @@ class RdgenPasswordKey extends StatelessWidget {
                     padding: EdgeInsets.zero,
                     constraints:
                         const BoxConstraints.tightFor(width: 22, height: 16),
-                    tooltip: translate(model.reveal
-                        ? 'Connect using saved device password'
-                        : 'Password saved · Permission required'),
-                    onPressed: () => model.connectDevice(context, id),
+                    tooltip: translate('Password saved on server'),
+                    onPressed: () => model.showPasswordInformation(context, id),
                     icon: const CustomPaint(
                         size: Size(16, 16), painter: RdgenPasswordKeyPainter())))));
       });
