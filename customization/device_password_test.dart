@@ -27,10 +27,13 @@ void main() {
         setOption: (key, value) async { options[key] = value; },
         currentServer: () async => 'https://console.test');
       final pending = Completer<http.Response>();
-      var requests = 0, logins = 0, disconnects = 0;
+      var requests = 0, logins = 0;
       final model = RdgenDevicePasswords(
         policies: policies, currentToken: () => 'token',
         currentServer: () async => 'https://console.test',
+        grantTransport: (_) async => {'supported': true, 'confirmation': showPrompt ? null : {
+          'grant': 'active', 'expires': DateTime.now().millisecondsSinceEpoch + 60000,
+        }},
         requestOverride: (_) async {
           requests++;
           return showPrompt
@@ -43,8 +46,11 @@ void main() {
       }]);
       await model.setAutomatic('123', true);
       model.beginPasswordChallenge('session');
-      final attempt = model.automaticLogin(context, '123', 'session',
-        (_) async { logins++; }, onCancelled: () { disconnects++; });
+      Future<void> login(String _) async { logins++; }
+      final attempt = showPrompt
+          ? model.loginSession(context, '123', login, session: 'session')
+          : model.automaticLogin(context, '123', 'session', login)
+              .then((handled) => matcher.expect(handled, isTrue));
       await tester.pumpAndSettle();
       if (showPrompt) matcher.expect(find.text('Confirm your identity'), findsOneWidget);
       await model.sessionAuthenticated('other-session');
@@ -52,7 +58,7 @@ void main() {
       final accepted = model.sessionAuthenticated('session');
       await tester.pumpAndSettle();
       await accepted;
-      matcher.expect(await attempt, isTrue);
+      await attempt;
       matcher.expect(find.byType(AlertDialog), findsNothing);
       if (!showPrompt) {
         pending.complete(http.Response('{"password":"late secret"}', 200));
@@ -60,7 +66,6 @@ void main() {
       }
       matcher.expect(requests, 1);
       matcher.expect(logins, 0);
-      matcher.expect(disconnects, 0);
       matcher.expect(model.passwordChallengeFinished('session'), isTrue);
       model.beginPasswordChallenge('session');
       matcher.expect(model.passwordChallengeFinished('session'), isFalse);
@@ -163,7 +168,7 @@ void main() {
     matcher.expect(response?['confirmation'], isNull);
   });
 
-  testWidgets('Cancel and Escape stop automatic server login without a manual password fallback',
+  testWidgets('Only manual server login opens identity confirmation; Cancel and Escape leave the session open',
       (tester) async {
     for (final escape in [false, true]) {
       late BuildContext context;
@@ -179,7 +184,7 @@ void main() {
         getOption: (key) => options[key] ?? '',
         setOption: (key, value) async { options[key] = value; },
         currentServer: () async => 'https://console.test');
-      var requests = 0, logins = 0, cancellations = 0;
+      var requests = 0, logins = 0;
       final model = RdgenDevicePasswords(
         policies: policies,
         currentToken: () => 'token',
@@ -193,8 +198,11 @@ void main() {
         'data': [{'id': '123', 'has_saved_password': true}],
       }]);
       await model.setAutomatic('123', true);
-      final attempt = model.automaticLogin(context, '123', 'session',
-        (_) async { logins++; }, onCancelled: () { cancellations++; });
+      Future<void> login(String _) async { logins++; }
+      matcher.expect(await model.automaticLogin(context, '123', 'session', login), isFalse);
+      matcher.expect(find.byType(AlertDialog), findsNothing);
+      matcher.expect(requests, 0);
+      final attempt = model.loginSession(context, '123', login, session: 'session');
       await tester.pumpAndSettle();
       matcher.expect(find.text('Confirm your identity'), findsOneWidget);
       if (escape) {
@@ -203,8 +211,8 @@ void main() {
         await tester.tap(find.text('Cancel'));
       }
       await tester.pumpAndSettle();
-      matcher.expect(await attempt, isTrue);
-      matcher.expect(cancellations, 1);
+      await attempt;
+      matcher.expect(model.passwordChallengeFinished('session'), isFalse);
       matcher.expect(logins, 0);
       matcher.expect(requests, 1);
       matcher.expect(find.byType(AlertDialog), findsNothing);
@@ -264,10 +272,13 @@ void main() {
       currentServer: () async => server);
     var requests = 0, logins = 0;
     var confirmationRequired = false;
+    final broker = RdgenPasswordGrantBroker(
+      currentToken: () => options['access_token']!, currentServer: () async => server);
     final model = RdgenDevicePasswords(
       policies: policies,
       currentToken: () => options['access_token'] ?? '',
       currentServer: () async => server,
+      grantTransport: broker.handle,
       requestOverride: (request) async {
         requests++;
         if (request.url.path.endsWith('/password-confirmations')) {
@@ -282,6 +293,7 @@ void main() {
         if (confirmationRequired) {
           return http.Response('{"error":{"code":"confirmation_required","methods":["password"]}}', 428);
         }
+        matcher.expect(request.headers['X-StatusDesk-Password-Grant'], isIn(['active', 'renewed']));
         return http.Response('{"password":"server secret"}', 200);
       });
     model.accept('token', server, [{
@@ -292,6 +304,9 @@ void main() {
       matcher.expect(password, 'server secret');
       logins++;
     }
+    final scope = {'token': 'token', 'server': server};
+    await broker.handle({...scope, 'operation': 'write', 'grant': 'active',
+      'expires': DateTime.now().millisecondsSinceEpoch + 60000});
     matcher.expect(await model.automaticLogin(context, '123', 'session', login), isFalse);
     matcher.expect(requests, 0);
     matcher.expect(await model.setAutomatic('123', true), isTrue);
@@ -303,21 +318,37 @@ void main() {
     server = 'https://other.test';
     matcher.expect(await model.automaticEnabled('123'), isFalse);
     server = 'https://console.test';
+    await broker.handle({...scope, 'operation': 'clear'});
+    await broker.handle({...scope, 'operation': 'write', 'grant': 'expired',
+      'expires': DateTime.now().millisecondsSinceEpoch - 1});
+    matcher.expect(await model.automaticLogin(context, '123', 'expired', login), isFalse);
+    matcher.expect(requests, 0);
+    matcher.expect(find.byType(AlertDialog), findsNothing);
+    await broker.handle({...scope, 'operation': 'write', 'grant': 'active',
+      'expires': DateTime.now().millisecondsSinceEpoch + 60000});
     matcher.expect(await model.automaticLogin(context, '123', 'session', login), isTrue);
     matcher.expect(await model.automaticLogin(context, '123', 'session', login), isFalse);
     matcher.expect(requests, 1);
     matcher.expect(logins, 1);
     matcher.expect(model.serverPasswordAttempted('session'), isTrue);
     confirmationRequired = true;
-    final next = model.automaticLogin(context, '123', 'next-session', login);
+    matcher.expect(await model.automaticLogin(context, '123', 'next-session', login), isFalse);
+    matcher.expect(requests, 2);
+    matcher.expect(find.byType(AlertDialog), findsNothing);
+    matcher.expect(model.serverPasswordAttempted('next-session'), isFalse);
+    matcher.expect((await broker.handle({...scope, 'operation': 'read'}))?['confirmation'], isNull);
+    final next = model.loginSession(context, '123', login, session: 'next-session');
     await tester.pumpAndSettle();
     matcher.expect(find.text('Account password'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'account secret');
     await tester.tap(find.text('Confirm'));
     await tester.pumpAndSettle();
-    matcher.expect(await next, isTrue);
-    matcher.expect(requests, 4);
+    await next;
+    matcher.expect(requests, 5);
     matcher.expect(logins, 2);
+    matcher.expect(await model.automaticLogin(context, '123', 'expired', login), isTrue);
+    matcher.expect(requests, 6);
+    matcher.expect(logins, 3);
     model.closeSession('session');
     matcher.expect(model.serverPasswordAttempted('session'), isFalse);
     model.reset();
@@ -538,7 +569,12 @@ void main() {
       (tester) async {
     var connects = 0;
     var requests = 0;
+    final options = {'user_info': '{"name":"operator"}', 'access_token': 'token'};
     final model = RdgenDevicePasswords(
+        policies: RdgenPasswordPolicies(
+          getOption: (key) => options[key] ?? '',
+          setOption: (key, value) async { options[key] = value; },
+          currentServer: () async => 'https://console.test'),
         currentToken: () => 'token',
         currentServer: () async => 'https://console.test',
         writePassword: (_) async => throw StateError('must not copy'),
@@ -580,6 +616,11 @@ void main() {
     matcher.expect(find.text('Password saved on server'), findsOneWidget);
     matcher.expect(find.text('Connect using password from server'), findsOneWidget);
     matcher.expect(find.byType(AlertDialog), findsOneWidget);
+    final toggle = find.widgetWithText(CheckboxListTile, 'Automatically use password from server');
+    matcher.expect(tester.widget<CheckboxListTile>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    matcher.expect(await model.automaticEnabled('123'), isTrue);
     await tester.tap(find.text('Got it'));
     await tester.pumpAndSettle();
     matcher.expect(find.byType(AlertDialog), findsNothing);
@@ -587,6 +628,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     matcher.expect(find.byType(AlertDialog), findsOneWidget);
+    matcher.expect(tester.widget<CheckboxListTile>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    matcher.expect(await model.automaticEnabled('123'), isFalse);
+    matcher.expect(connects, 0);
     matcher.expect(requests, 0);
   });
   testWidgets('Double clicking a password key never activates the device card',
@@ -616,6 +662,7 @@ void main() {
     await tester.tap(find.byType(IconButton));
     await tester.pumpAndSettle();
     matcher.expect(connections, 0);
+    matcher.expect(find.byType(CheckboxListTile), findsNothing);
     matcher.expect(
         find.text('Password saved on server'),
         findsOneWidget);

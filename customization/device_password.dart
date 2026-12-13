@@ -69,7 +69,6 @@ class RdgenDevicePasswords extends ChangeNotifier {
   bool bulkDeleteSupported = false, canDeleteAll = false;
   bool rememberDaySupported = false;
   bool _rememberedDay = false;
-  final Set<String> _automaticAttempts = {};
   final Set<String> _serverPasswordAttempts = {};
   final Map<String, _SessionPasswordFlow> _sessionFlows = {};
   final Set<String> _finishedChallenges = {};
@@ -90,7 +89,6 @@ class RdgenDevicePasswords extends ChangeNotifier {
     _server = '';
     _devices.clear();
     _pendingSaves.clear();
-    _automaticAttempts.clear();
     _serverPasswordAttempts.clear();
     see = false;
     reveal = false;
@@ -189,6 +187,11 @@ class RdgenDevicePasswords extends ChangeNotifier {
     if (_informationOpen || !has(id)) return;
     _informationOpen = true;
     try {
+      final generation = _generation;
+      final key = isDesktop && canConnect(id) ? await _automaticKey(id) : null;
+      if (!context.mounted || generation != _generation || !has(id)) return;
+      var automatic = key != null && policies.getOption(key) == 'Y';
+      var updating = false;
       await showDialog<void>(
         context: context,
         builder: (c) => AlertDialog(
@@ -215,6 +218,27 @@ class RdgenDevicePasswords extends ChangeNotifier {
                 style: const TextStyle(color: Color(0xfff0c466), fontWeight: FontWeight.w600)),
               const SizedBox(height: 18),
               Text(translate('You may be asked to confirm your identity with your account password.')),
+              if (key != null && canConnect(id)) ...[
+                const Divider(height: 24),
+                StatefulBuilder(builder: (context, setState) => CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(translate('Automatically use password from server')),
+                  subtitle: Text(translate('Use for this device on this computer while your account confirmation is valid.')),
+                  value: automatic,
+                  onChanged: updating ? null : (value) async {
+                    if (value == null || generation != _generation || !canConnect(id)) return;
+                    setState(() => updating = true);
+                    final saved = await setAutomatic(id, value, expectedKey: key);
+                    if (!context.mounted) return;
+                    setState(() {
+                      if (saved) automatic = value;
+                      updating = false;
+                    });
+                    if (!saved) showToast(translate('Could not save automatic connection preference'));
+                  },
+                )),
+              ],
             ])),
           actions: [
             ElevatedButton(onPressed: () => Navigator.pop(c),
@@ -260,10 +284,11 @@ class RdgenDevicePasswords extends ChangeNotifier {
     return key != null && policies.getOption(key) == 'Y';
   }
 
-  Future<bool> setAutomatic(String id, bool enabled) async {
+  Future<bool> setAutomatic(String id, bool enabled, {String? expectedKey}) async {
     final token = currentToken(), server = await currentServer();
     final key = await _automaticKey(id);
-    if (key == null || !await current(token, server)) return false;
+    if (key == null || (expectedKey != null && key != expectedKey) ||
+        !await current(token, server)) return false;
     try {
       await policies.setOption(key, enabled ? 'Y' : 'N');
       return await current(token, server);
@@ -290,37 +315,27 @@ class RdgenDevicePasswords extends ChangeNotifier {
     _finishedChallenges.add(session);
     _sessionFlows[session]?.stop();
     discardSave(session);
-    _automaticAttempts.remove(session);
     _serverPasswordAttempts.remove(session);
   }
 
   Future<void> loginSession(BuildContext context, String id,
-      Future<void> Function(String) login, {String? session, VoidCallback? onCancelled}) =>
+      Future<void> Function(String) login, {String? session, bool requireExistingGrant = false}) =>
     _use(context, id, (password) async {
-      if (session != null) {
-        _automaticAttempts.add(session);
-        _serverPasswordAttempts.add(session);
-      }
+      if (session != null) _serverPasswordAttempts.add(session);
       await login(password);
-    }, onCancelled: onCancelled, session: session);
+    }, requireExistingGrant: requireExistingGrant, session: session);
 
   Future<bool> automaticLogin(BuildContext context, String id, String session,
-      Future<void> Function(String) login, {VoidCallback? onCancelled}) async {
-    if (_automaticAttempts.contains(session) || !canConnect(id) ||
-        !await automaticEnabled(id) || !context.mounted) return false;
-    _automaticAttempts.add(session);
+      Future<void> Function(String) login) async {
+    if (!canConnect(id) || !await automaticEnabled(id) || !context.mounted ||
+        serverPasswordAttempted(session)) return false;
     var submitted = false;
-    var cancelled = false;
     await loginSession(context, id, (password) async {
-      if (!context.mounted || !_automaticAttempts.contains(session)) return;
+      if (!context.mounted || passwordChallengeFinished(session)) return;
       await login(password);
       submitted = true;
-    }, session: session, onCancelled: () {
-      cancelled = true;
-      onCancelled?.call();
-    });
-    // Both login and explicit cancellation finish the automatic flow.
-    return submitted || cancelled || passwordChallengeFinished(session);
+    }, session: session, requireExistingGrant: true);
+    return submitted || passwordChallengeFinished(session);
   }
 
   Future<void> deleteAllPasswords(BuildContext context) async {
@@ -426,10 +441,11 @@ class RdgenDevicePasswords extends ChangeNotifier {
       BuildContext context, String id, Future<void> Function(String) consume,
       {bool requiresClipboard = false, String? saving, String? accountPassword,
        bool rememberDay = false, bool? rememberSupported, bool deleteAll = false,
-       VoidCallback? onCancelled, String? session}) async {
+       bool requireExistingGrant = false, String? session}) async {
     if (session != null && passwordChallengeFinished(session)) return;
     if (_busy || (deleteAll ? !authorized || !canDeleteAll : saving == null && !has(id))) return;
     if (!deleteAll && saving == null && !reveal) {
+      if (requireExistingGrant) return;
       _busy = true;
       try {
         await showDialog<void>(
@@ -494,11 +510,13 @@ class RdgenDevicePasswords extends ChangeNotifier {
         'Accept': 'application/json',
         'Content-Type': 'application/json'
       });
-      if (grant &&
-          _grant != null &&
-          _expires != null &&
-          DateTime.now().isBefore(_expires!)) {
-        request.headers['X-StatusDesk-Password-Grant'] = _grant!;
+      if (grant) {
+        if (_grant != null && _grant!.isNotEmpty &&
+            _expires != null && DateTime.now().isBefore(_expires!)) {
+          request.headers['X-StatusDesk-Password-Grant'] = _grant!;
+        } else if (requireExistingGrant) {
+          throw StateError('confirmation_required');
+        }
       }
       request.body = jsonEncode(body);
       final response = await active((requestOverride != null
@@ -567,6 +585,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
         if (!deleteAll && _grant != null) await _sharedGrant('clear', grant: _grant);
         _grant = null;
         _expires = null;
+        if (requireExistingGrant) return;
         final methods = decode(response)['error']?['methods'];
         if (!context.mounted || methods is! List)
           throw StateError('unavailable');
@@ -590,10 +609,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
                               child: Text(translate('Confirm in browser'))),
                       ]));
         }
-        if (method == null) {
-          onCancelled?.call();
-          return;
-        }
+        if (method == null) return;
         http.Response confirmation;
         final canRemember = !deleteAll && (rememberSupported ?? rememberDaySupported);
         if (method == 'password') {
@@ -602,10 +618,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
           if (password == null) {
             final entered = await prompt<({String password, bool rememberDay})>(
                 (_) => _PasswordPrompt(canRemember: canRemember));
-            if (entered == null) {
-              onCancelled?.call();
-              return;
-            }
+            if (entered == null) return;
             password = entered.password;
             rememberDay = entered.rememberDay;
           }
@@ -645,7 +658,6 @@ class RdgenDevicePasswords extends ChangeNotifier {
                               onPressed: () {
                                 if (cancelled) return;
                                 cancelled = true;
-                                onCancelled?.call();
                                 if (!cancellation.isCompleted)
                                   cancellation.complete();
                                 client.close();
@@ -744,6 +756,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
           generation == _generation &&
           await current(token, server)) {
         final code = failure is StateError ? failure.message : 'unavailable';
+        if (requireExistingGrant && code == 'confirmation_required') return;
         const messages = {
           'invalid_credentials': 'Incorrect Account password',
           'forbidden': 'The current user cannot access saved device passwords',

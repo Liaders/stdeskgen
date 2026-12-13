@@ -152,7 +152,6 @@ def _apply_password_policy(root):
   if (passwordController != null) await rdgenDevicePasswords.prepareDevice(passwordPeerId, policy);
   if (rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
   final hasServerPassword = rdgenDevicePasswords.has(passwordPeerId);
-  var automaticServerPassword = await rdgenDevicePasswords.automaticEnabled(passwordPeerId);
   var saveOnServer = false;
   var accountPassword = '';
   var accountPasswordMissing = false;
@@ -188,29 +187,14 @@ def _apply_password_policy(root):
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: RdgenServerPasswordButton(
                 onPressed: () => rdgenDevicePasswords.loginSession(context, passwordPeerId, (secret) async {
-                  if (!context.mounted) return;
                   if (await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') != passwordPeerId) return;
+                  if (!context.mounted || rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
                   gFFI.login(osUsernameController?.text.trim() ?? '',
                     osPasswordController?.text ?? '', sessionId, secret, false);
                   close();
                   dialogManager.showLoading(translate('Logging in...'), onCancel: closeConnection);
                 }, session: sessionId.toString()),
               )),
-            rememberWidget(translate('Automatically use password from server'), automaticServerPassword,
-              (value) async {
-                if (value == null) return;
-                final saved = await rdgenDevicePasswords.setAutomatic(passwordPeerId, value);
-                if (!context.mounted) return;
-                if (saved) {
-                  setState(() => automaticServerPassword = value);
-                } else {
-                  showToast(translate('Could not save automatic connection preference'));
-                }
-              }),
-            Text(translate('For this device under your account on this computer.'),
-              style: Theme.of(context).textTheme.bodySmall),
-            Text(translate('After confirmation expires, your account password will be required.'),
-              style: Theme.of(context).textTheme.bodySmall),
             const Divider(height: 24),
           ],
           if (policy.canSave) ...[
@@ -266,9 +250,10 @@ def _apply_password_policy(root):
     final handled = await rdgenDevicePasswords.automaticLogin(
       automaticContext, passwordPeerId, sessionId.toString(), (secret) async {
         if (await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') != passwordPeerId) return;
+        if (!automaticContext.mounted || rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
         gFFI.login('', '', sessionId, secret, false);
         dialogManager.showLoading(translate('Logging in...'), onCancel: closeConnection);
-      }, onCancelled: closeConnection);
+      });
     if (handled) return;
   }
   if (rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
