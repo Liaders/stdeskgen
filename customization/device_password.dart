@@ -227,27 +227,32 @@ class RdgenDevicePasswords extends ChangeNotifier {
   }
 
   Future<void> loginSession(BuildContext context, String id,
-      Future<void> Function(String) login, {String? session}) =>
+      Future<void> Function(String) login, {String? session, VoidCallback? onCancelled}) =>
     _use(context, id, (password) async {
       if (session != null) {
         _automaticAttempts.add(session);
         _serverPasswordAttempts.add(session);
       }
       await login(password);
-    });
+    }, onCancelled: onCancelled);
 
   Future<bool> automaticLogin(BuildContext context, String id, String session,
-      Future<void> Function(String) login) async {
+      Future<void> Function(String) login, {VoidCallback? onCancelled}) async {
     if (_automaticAttempts.contains(session) || !canConnect(id) ||
         !await automaticEnabled(id) || !context.mounted) return false;
     _automaticAttempts.add(session);
     var submitted = false;
+    var cancelled = false;
     await loginSession(context, id, (password) async {
       if (!context.mounted || !_automaticAttempts.contains(session)) return;
       await login(password);
       submitted = true;
-    }, session: session);
-    return submitted;
+    }, session: session, onCancelled: () {
+      cancelled = true;
+      onCancelled?.call();
+    });
+    // Both login and explicit cancellation finish the automatic flow.
+    return submitted || cancelled;
   }
 
   Future<void> deleteAllPasswords(BuildContext context) async {
@@ -352,7 +357,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
   Future<void> _use(
       BuildContext context, String id, Future<void> Function(String) consume,
       {bool requiresClipboard = false, String? saving, String? accountPassword,
-       bool rememberDay = false, bool? rememberSupported, bool deleteAll = false}) async {
+       bool rememberDay = false, bool? rememberSupported, bool deleteAll = false,
+       VoidCallback? onCancelled}) async {
     if (_busy || (deleteAll ? !authorized || !canDeleteAll : saving == null && !has(id))) return;
     if (!deleteAll && saving == null && !reveal) {
       _busy = true;
@@ -491,7 +497,10 @@ class RdgenDevicePasswords extends ChangeNotifier {
                               child: Text(translate('Confirm in browser'))),
                       ]));
         }
-        if (method == null) return;
+        if (method == null) {
+          onCancelled?.call();
+          return;
+        }
         http.Response confirmation;
         final canRemember = !deleteAll && (rememberSupported ?? rememberDaySupported);
         if (method == 'password') {
@@ -500,7 +509,10 @@ class RdgenDevicePasswords extends ChangeNotifier {
           if (password == null) {
             final entered = await showDialog<({String password, bool rememberDay})>(
                 context: context, builder: (_) => _PasswordPrompt(canRemember: canRemember));
-            if (entered == null) return;
+            if (entered == null) {
+              onCancelled?.call();
+              return;
+            }
             password = entered.password;
             rememberDay = entered.rememberDay;
           }
@@ -540,7 +552,9 @@ class RdgenDevicePasswords extends ChangeNotifier {
                         actions: [
                           TextButton(
                               onPressed: () {
+                                if (cancelled) return;
                                 cancelled = true;
+                                onCancelled?.call();
                                 if (!cancellation.isCompleted)
                                   cancellation.complete();
                                 client.close();

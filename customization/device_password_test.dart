@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:matcher/expect.dart' as matcher;
 import 'dart:async';
@@ -9,6 +10,54 @@ import '../lib/models/rdgen_device_password_policy.dart';
 import '../lib/models/rdgen_device_password.dart';
 
 void main() {
+  testWidgets('Cancel and Escape stop automatic server login without a manual password fallback',
+      (tester) async {
+    for (final escape in [false, true]) {
+      late BuildContext context;
+      await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+        context = c;
+        return const Scaffold();
+      })));
+      final options = <String, String>{
+        'access_token': 'token',
+        'user_info': '{"name":"operator"}',
+      };
+      final policies = RdgenPasswordPolicies(
+        getOption: (key) => options[key] ?? '',
+        setOption: (key, value) async { options[key] = value; },
+        currentServer: () async => 'https://console.test');
+      var requests = 0, logins = 0, cancellations = 0;
+      final model = RdgenDevicePasswords(
+        policies: policies,
+        currentToken: () => 'token',
+        currentServer: () async => 'https://console.test',
+        requestOverride: (_) async {
+          requests++;
+          return http.Response('{"error":{"code":"confirmation_required","methods":["password"]}}', 428);
+        });
+      model.accept('token', 'https://console.test', [{
+        'device_passwords': {'version': 1, 'can_see_presence': true, 'can_reveal': true},
+        'data': [{'id': '123', 'has_saved_password': true}],
+      }]);
+      await model.setAutomatic('123', true);
+      final attempt = model.automaticLogin(context, '123', 'session',
+        (_) async { logins++; }, onCancelled: () { cancellations++; });
+      await tester.pumpAndSettle();
+      matcher.expect(find.text('Confirm your identity'), findsOneWidget);
+      if (escape) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      } else {
+        await tester.tap(find.text('Cancel'));
+      }
+      await tester.pumpAndSettle();
+      matcher.expect(await attempt, isTrue);
+      matcher.expect(cancellations, 1);
+      matcher.expect(logins, 0);
+      matcher.expect(requests, 1);
+      matcher.expect(find.byType(AlertDialog), findsNothing);
+    }
+  });
+
   test('Session preparation carries remember-day support into identity prompts', () async {
     final model = RdgenDevicePasswords(
       currentToken: () => 'token',

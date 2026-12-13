@@ -245,13 +245,13 @@ def _apply_password_policy(root):
   final automaticContext = Get.context;
   if (isDesktop && passwordController != null && osUsernameController == null &&
       automaticContext != null && automaticContext.mounted) {
-    final submitted = await rdgenDevicePasswords.automaticLogin(
+    final handled = await rdgenDevicePasswords.automaticLogin(
       automaticContext, passwordPeerId, sessionId.toString(), (secret) async {
         if (await bind.sessionGetOption(sessionId: sessionId, arg: 'rdgen-peer-id') != passwordPeerId) return;
         gFFI.login('', '', sessionId, secret, false);
         dialogManager.showLoading(translate('Logging in...'), onCancel: closeConnection);
-      });
-    if (submitted) return;
+      }, onCancelled: closeConnection);
+    if (handled) return;
   }
   dialogManager.show((setState, close, context) {""", 1)
     dialog.write_text(text[:start] + tail + text[end:], encoding='utf-8')
