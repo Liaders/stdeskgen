@@ -8,6 +8,7 @@ import '../common.dart';
 import '../common/formatter/id_formatter.dart';
 import 'platform_model.dart';
 import 'rdgen_device_password_policy.dart';
+import 'rdgen_password_grants.dart';
 import 'rdgen_device_refresh.dart';
 import 'rdgen_password_clipboard_stub.dart'
     if (dart.library.io) 'rdgen_password_clipboard.dart';
@@ -23,6 +24,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
   final String Function() currentToken;
   final Future<String> Function() currentServer;
   final Future<http.Response> Function(http.Request)? requestOverride;
+  final Future<dynamic> Function(Map<String, dynamic>) grantTransport;
   RdgenDevicePasswords(
       {http.Client Function()? clientFactory,
       RdgenPasswordPolicies? policies,
@@ -31,6 +33,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
       bool Function()? clipboardSupported,
       String Function()? currentToken,
       Future<String> Function()? currentServer,
+      Future<dynamic> Function(Map<String, dynamic>)? grantTransport,
       this.requestOverride})
       : clientFactory = clientFactory ?? http.Client.new,
         policies = policies ?? rdgenPasswordPolicies,
@@ -44,7 +47,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
             clipboardSupported ?? (() => RdgenPasswordClipboard.supported),
         currentToken = currentToken ??
             (() => bind.mainGetLocalOption(key: 'access_token')),
-        currentServer = currentServer ?? (() => bind.mainGetApiServer());
+        currentServer = currentServer ?? (() => bind.mainGetApiServer()),
+        grantTransport = grantTransport ?? rdgenPasswordGrantRequest;
   final Map<String, Map<String, dynamic>> _devices = {};
   final Map<String, ({String id, String password, String token, String server, String? accountPassword, bool rememberDay})>
       _pendingSaves = {};
@@ -63,6 +67,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
   bool get hasRememberedConfirmation => authorized && _rememberedDay &&
       _grant != null && _expires != null && DateTime.now().isBefore(_expires!);
   void reset() {
+    if (_token.isNotEmpty) unawaited(_sharedGrant('clear', token: _token, server: _server,
+      grant: _grant));
     _generation++;
     _grant = null;
     _rememberedDay = false;
@@ -87,6 +93,42 @@ class RdgenDevicePasswords extends ChangeNotifier {
       token.isNotEmpty &&
       token == currentToken() &&
       server == await currentServer();
+
+  Future<dynamic> _sharedGrant(String operation, {String? token, String? server,
+      String? grant}) async {
+    try {
+      return await grantTransport({
+        'operation': operation,
+        'token': token ?? _token,
+        'server': server ?? _server,
+        if (grant != null) 'grant': grant,
+        if (operation == 'write') ...{
+          'grant': _grant, 'expires': _expires?.millisecondsSinceEpoch,
+          'remember_day': _rememberedDay,
+        },
+      }).timeout(const Duration(seconds: 2));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> refreshConfirmation() async {
+    final token = _token, server = _server, generation = _generation;
+    if (!await current(token, server)) return;
+    final response = await _sharedGrant('read');
+    if (!await current(token, server) || generation != _generation ||
+        response is! Map || response['supported'] != true) return;
+    final data = response['confirmation'];
+    _grant = null;
+    _expires = null;
+    _rememberedDay = false;
+    if (data is Map && data['grant'] is String && data['expires'] is int &&
+        data['expires'] > DateTime.now().millisecondsSinceEpoch) {
+      _grant = data['grant'];
+      _expires = DateTime.fromMillisecondsSinceEpoch(data['expires']);
+      _rememberedDay = data['remember_day'] == true;
+    }
+  }
 
   void accept(String token, String server, List<Map<String, dynamic>> pages) {
     final caps = pages.isEmpty ? null : pages.first['device_passwords'];
@@ -184,6 +226,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
       reveal = policy.canReveal;
       _devices.putIfAbsent(id, () => {})['has_saved_password'] = true;
     }
+    await refreshConfirmation();
     notifyListeners();
   }
 
@@ -420,6 +463,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
           cancelled ||
           generation != _generation) throw StateError('cancelled');
       if (response.statusCode == 401) {
+        final rejectedGrant = request.headers['X-StatusDesk-Password-Grant'];
+        if (rejectedGrant != null) await _sharedGrant('clear', grant: rejectedGrant);
         _grant = null;
         _expires = null;
       }
@@ -469,8 +514,10 @@ class RdgenDevicePasswords extends ChangeNotifier {
       // Fail before requesting a secret on platforms without ownership-safe clipboard support.
       if (requiresClipboard && !clipboardSupported())
         throw StateError('clipboard_unsupported');
+      if (!deleteAll) await refreshConfirmation();
       var response = await operation();
       if (response.statusCode == 428) {
+        if (!deleteAll && _grant != null) await _sharedGrant('clear', grant: _grant);
         _grant = null;
         _expires = null;
         final methods = decode(response)['error']?['methods'];
@@ -613,6 +660,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
         final relative = DateTime.now()
             .add(Duration(seconds: (data['expires_in'] as int).clamp(0, _rememberedDay ? 90000 : 300)));
         _expires = expiration.isBefore(relative) ? expiration : relative;
+        if (!deleteAll) await _sharedGrant('write');
         response = await operation();
       }
       require(response, 200);
@@ -623,6 +671,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
           device['has_saved_password'] = false;
         }
         _pendingSaves.clear();
+        await _sharedGrant('clear');
         _grant = null;
         _expires = null;
         _rememberedDay = false;

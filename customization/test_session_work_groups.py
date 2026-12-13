@@ -106,7 +106,7 @@ class SessionWorkGroupTests(unittest.TestCase):
             shutil.copyfile(Path(__file__).resolve().parents[2]/'rustdesk/flutter/lib/common/formatter/id_formatter.dart',
                             root/'lib/common/formatter/id_formatter.dart')
             (root/'test').mkdir()
-            for name in ['session_work_groups', 'session_work_groups_ui', 'work_group_origin', 'organization_choices', 'compact_session_toolbar', 'organization_api', 'organization_store', 'organization_editor', 'session_organization', 'organization_toolbar', 'device_password', 'device_password_policy', 'password_clipboard', 'password_clipboard_stub']:
+            for name in ['session_work_groups', 'session_work_groups_ui', 'work_group_origin', 'organization_choices', 'compact_session_toolbar', 'organization_api', 'organization_store', 'organization_editor', 'session_organization', 'organization_toolbar', 'device_password', 'device_password_policy', 'password_grants', 'password_clipboard', 'password_clipboard_stub']:
                 shutil.copyfile(Path(__file__).with_name(name+'.dart'), root/f'lib/models/rdgen_{name}.dart')
             shutil.copyfile(Path(__file__).with_name('session_work_groups_widget_test.dart'), root/'test/picker_test.dart')
             shutil.copyfile(Path(__file__).with_name('compact_session_toolbar_test.dart'), root/'test/toolbar_test.dart')

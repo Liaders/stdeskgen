@@ -23,9 +23,23 @@ def apply(root):
         if source.count(old) != 1: raise ValueError('Incompatible shredder settings tab')
         source = source.replace(old, new, 1)
     settings.write_text(source, encoding='utf-8')
-    for name in ['device_password','device_password_policy','password_clipboard','password_clipboard_stub']:
+    for name in ['device_password','device_password_policy','password_grants','password_clipboard','password_clipboard_stub']:
         (root/f'flutter/lib/models/rdgen_{name}.dart').write_text(
             Path(__file__).with_name(name+'.dart').read_text(encoding='utf-8'),encoding='utf-8')
+    manager = root/'flutter/lib/utils/multi_window_manager.dart'
+    source = manager.read_text(encoding='utf-8')
+    anchor = '    DesktopMultiWindow.setMethodHandler(handler);'
+    if source.count(anchor) != 1: raise ValueError('Incompatible shared password confirmation handler')
+    source = "import '../models/rdgen_password_grants.dart';\n" + source
+    source = source.replace(anchor, """    rdgenPasswordGrantTransport = (request) =>
+        DesktopMultiWindow.invokeMethod(0, 'rdgen-password-grant', request);
+    DesktopMultiWindow.setMethodHandler((call, fromWindowId) async {
+      if (call.method == 'rdgen-password-grant') {
+        return rdgenPasswordGrantBroker.handle(call.arguments);
+      }
+      return handler == null ? null : await handler(call, fromWindowId);
+    });""", 1)
+    manager.write_text(source, encoding='utf-8')
     user=root/'flutter/lib/models/user_model.dart'
     text=user.read_text(encoding='utf-8')
     anchor='  Future<void> reset({bool resetOther = false}) async {'
@@ -145,7 +159,9 @@ def _apply_password_policy(root):
     patch(dialog, "  if (passwordController != null) {\n    rememberPassword =", "  if (passwordController != null && policy.owned) {\n    rememberPassword =")
     patch(dialog, '    submit() {\n      if (osUsernameController != null)', '    submit() async {\n      if (osUsernameController != null)')
     patch(dialog, "      final password = passwordController?.text.trim() ?? '';", "      final password = passwordController?.text ?? '';")
-    patch(dialog, '      gFFI.login(\n', """      if (saveOnServer && accountPassword.isEmpty && !rdgenDevicePasswords.hasRememberedConfirmation) {
+    patch(dialog, '      gFFI.login(\n', """      if (saveOnServer) await rdgenDevicePasswords.refreshConfirmation();
+      if (!context.mounted) return;
+      if (saveOnServer && accountPassword.isEmpty && !rdgenDevicePasswords.hasRememberedConfirmation) {
         setState(() => accountPasswordMissing = true);
         return;
       }

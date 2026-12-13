@@ -8,8 +8,105 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import '../lib/models/rdgen_device_password_policy.dart';
 import '../lib/models/rdgen_device_password.dart';
+import '../lib/models/rdgen_password_grants.dart';
 
 void main() {
+  testWidgets('End-of-day confirmation is shared by independent client windows',
+      (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+      context = c;
+      return const Scaffold();
+    })));
+    var token = 'token';
+    const server = 'https://console.test';
+    final broker = RdgenPasswordGrantBroker(
+      currentToken: () => token, currentServer: () async => server);
+    var confirmations = 0, reads = 0;
+    final pages = [{
+      'device_passwords': {
+        'version': 1, 'can_see_presence': true, 'can_reveal': true,
+        'remember_until_end_of_day_supported': true,
+      },
+      'data': [{'id': '123', 'has_saved_password': true}],
+    }];
+    RdgenDevicePasswords window() {
+      final model = RdgenDevicePasswords(
+        currentToken: () => token, currentServer: () async => server,
+        grantTransport: broker.handle,
+        clipboardSupported: () => true,
+        writePassword: (_) async => true,
+        requestOverride: (request) async {
+          if (request.url.path.endsWith('/password-confirmations')) {
+            confirmations++;
+            matcher.expect(jsonDecode(request.body), {
+              'method': 'password', 'password': 'account secret',
+              'remember_until_end_of_day': true,
+            });
+            return http.Response(jsonEncode({
+              'grant': 'shared-grant', 'expires_in': 14400,
+              'expires_at': DateTime.now().toUtc().add(const Duration(hours: 4)).toIso8601String(),
+            }), 200);
+          }
+          reads++;
+          if (request.headers['X-StatusDesk-Password-Grant'] != 'shared-grant') {
+            return http.Response('{"error":{"code":"confirmation_required","methods":["password"]}}', 428);
+          }
+          return http.Response('{"password":"device secret"}', 200);
+        });
+      model.accept(token, server, pages);
+      return model;
+    }
+    final first = window();
+    final firstRead = first.copy(context, '123');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'account secret');
+    await tester.tap(find.text('Remember until end of day'));
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    await firstRead;
+    matcher.expect(confirmations, 1);
+    final second = window();
+    await second.prepareDevice('123', const RdgenPasswordPolicy(
+      hasSavedPassword: true, canReveal: true, rememberUntilEndOfDay: true));
+    matcher.expect(second.hasRememberedConfirmation, isTrue);
+    await second.copy(context, '123');
+    matcher.expect(confirmations, 1);
+    matcher.expect(reads, 3);
+    matcher.expect(find.byType(AlertDialog), findsNothing);
+    first.reset();
+    await second.refreshConfirmation();
+    matcher.expect(second.hasRememberedConfirmation, isFalse);
+    token = 'other-token';
+    final result = await broker.handle({
+      'operation': 'read', 'token': 'token', 'server': server,
+    });
+    matcher.expect(result, isNull);
+  });
+
+  test('Shared grants reject expired, foreign and stale invalidation requests', () async {
+    var token = 'token', server = 'https://console.test';
+    final broker = RdgenPasswordGrantBroker(
+      currentToken: () => token, currentServer: () async => server);
+    final scope = {'token': token, 'server': server};
+    await broker.handle({...scope, 'operation': 'write', 'grant': 'new',
+      'expires': DateTime.now().millisecondsSinceEpoch + 60000, 'remember_day': true});
+    await broker.handle({...scope, 'operation': 'write', 'grant': 'short',
+      'expires': DateTime.now().millisecondsSinceEpoch + 30000, 'remember_day': false});
+    await broker.handle({...scope, 'operation': 'clear', 'grant': 'old'});
+    var response = await broker.handle({...scope, 'operation': 'read'});
+    matcher.expect(response?['confirmation']?['grant'], 'new');
+    server = 'https://other.test';
+    matcher.expect(await broker.handle({...scope, 'operation': 'read'}), isNull);
+    token = 'other';
+    response = await broker.handle({'token': token, 'server': server, 'operation': 'read'});
+    matcher.expect(response?['confirmation'], isNull);
+    await broker.handle({'token': token, 'server': server, 'operation': 'write',
+      'grant': 'expired', 'expires': DateTime.now().millisecondsSinceEpoch - 1});
+    response = await broker.handle({'token': token, 'server': server, 'operation': 'read'});
+    matcher.expect(response?['confirmation'], isNull);
+  });
+
   testWidgets('Cancel and Escape stop automatic server login without a manual password fallback',
       (tester) async {
     for (final escape in [false, true]) {
