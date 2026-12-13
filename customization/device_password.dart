@@ -178,6 +178,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
     if (_token != token || _server != server) reset();
     _token = token;
     _server = server;
+    rememberDaySupported = policy.rememberUntilEndOfDay;
     if (policy.hasSavedPassword) {
       see = true;
       reveal = policy.canReveal;

@@ -9,6 +9,17 @@ import '../lib/models/rdgen_device_password_policy.dart';
 import '../lib/models/rdgen_device_password.dart';
 
 void main() {
+  test('Session preparation carries remember-day support into identity prompts', () async {
+    final model = RdgenDevicePasswords(
+      currentToken: () => 'token',
+      currentServer: () async => 'https://console.test');
+    await model.prepareDevice('123', const RdgenPasswordPolicy(
+      hasSavedPassword: true, canReveal: true, rememberUntilEndOfDay: true));
+    matcher.expect(model.rememberDaySupported, true);
+    await model.prepareDevice('123', const RdgenPasswordPolicy(
+      hasSavedPassword: true, canReveal: true));
+    matcher.expect(model.rememberDaySupported, false);
+  });
   testWidgets('Server password button centers the key and label as one group',
       (tester) async {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
