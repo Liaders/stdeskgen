@@ -140,6 +140,7 @@ def _apply_password_policy(root):
   var loadingPolicy = false;
   var submitted = false;
   var saveOnServer = false;
+  var checkingConfirmation = false;
   var accountPassword = '';
   var accountPasswordMissing = false;
   var rememberDay = false;
@@ -151,7 +152,7 @@ def _apply_password_policy(root):
 """, "")
     patch(dialog, '    submit() {\n      if (osUsernameController != null)', '    submit() async {\n      if (osUsernameController != null)')
     patch(dialog, "      final password = passwordController?.text.trim() ?? '';", "      final password = passwordController?.text ?? '';")
-    patch(dialog, '      gFFI.login(\n', """      if (submitted) return;
+    patch(dialog, '      gFFI.login(\n', """      if (submitted || checkingConfirmation) return;
       submitted = true;
       if (saveOnServer) await rdgenDevicePasswords.refreshConfirmation();
       if (!context.mounted) return;
@@ -194,18 +195,27 @@ def _apply_password_policy(root):
           if (policy.canSave) ...[
             rememberWidget(translate(hasServerPassword
                 ? 'Replace saved password on server' : 'Save password on server'), saveOnServer,
-              (v) { if (v != null) setState(() {
-                saveOnServer = v;
-                accountPasswordMissing = false;
-                if (!v) accountPassword = '';
-              }); }),
+              (v) async {
+                if (v == null || checkingConfirmation || submitted) return;
+                setState(() {
+                  saveOnServer = v;
+                  checkingConfirmation = v;
+                  accountPasswordMissing = false;
+                  if (!v) accountPassword = '';
+                });
+                if (!v) return;
+                await rdgenDevicePasswords.refreshConfirmation();
+                if (!context.mounted || rdgenDevicePasswords.passwordChallengeFinished(sessionId.toString())) return;
+                setState(() => checkingConfirmation = false);
+              }),
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(translate(hasServerPassword
                 ? 'The entered password will replace the saved password after a successful connection.'
                 : 'Next time, your account password will be enough to access this device.'),
                 style: Theme.of(context).textTheme.bodySmall)),
-            if (saveOnServer && !rdgenDevicePasswords.hasRememberedConfirmation) ...[
+            if (checkingConfirmation) const LinearProgressIndicator(),
+            if (saveOnServer && !checkingConfirmation && !rdgenDevicePasswords.hasRememberedConfirmation) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: TextField(

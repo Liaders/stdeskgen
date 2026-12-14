@@ -547,7 +547,7 @@ void main() {
     matcher.expect(writes, 1);
   });
   testWidgets(
-      'Inline account password confirms a server save without another dialog',
+      'Inline account confirmation is reused when saving another device in another window',
       (tester) async {
     late BuildContext context;
     await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
@@ -564,8 +564,12 @@ void main() {
     await policies.acceptCapabilities(
         'token', 'https://console.test', {'version': 1, 'policy_version': 1, 'remember_until_end_of_day_supported': true});
     final requests = <http.Request>[];
-    final model = RdgenDevicePasswords(
+    final broker = RdgenPasswordGrantBroker(
+        currentToken: () => 'token',
+        currentServer: () async => 'https://console.test');
+    RdgenDevicePasswords window() => RdgenDevicePasswords(
         policies: policies,
+        grantTransport: broker.handle,
         currentToken: () => 'token',
         currentServer: () async => 'https://console.test',
         requestOverride: (request) async {
@@ -586,6 +590,10 @@ void main() {
           }
           return http.Response('{"saved":true}', 200);
         });
+    final model = window();
+    final nextWindow = window();
+    await nextWindow.prepareDevice('456', await policies.load('456'));
+    matcher.expect(nextWindow.hasRememberedConfirmation, isFalse);
     await model.queueSave('session', '123', 'device secret', true,
         accountPassword: ' account secret ', rememberDay: true);
     matcher.expect(requests, isEmpty);
@@ -596,9 +604,14 @@ void main() {
     await model.completeSave(context, 'session', passwordVerified: true);
     matcher.expect(requests.length, 3);
     matcher.expect(model.hasRememberedConfirmation, isTrue);
-    await model.queueSave('next', '123', 'device secret', true);
-    await model.completeSave(context, 'next', passwordVerified: true);
+    // A dialog opened before the grant was published must refresh on Save selection.
+    matcher.expect(nextWindow.hasRememberedConfirmation, isFalse);
+    await nextWindow.refreshConfirmation();
+    matcher.expect(nextWindow.hasRememberedConfirmation, isTrue);
+    await nextWindow.queueSave('next', '456', 'device secret', true);
+    await nextWindow.completeSave(context, 'next', passwordVerified: true);
     matcher.expect(requests.length, 4);
+    matcher.expect(requests.last.url.path, endsWith('/devices/456/saved-password'));
     model.reset();
     matcher.expect(model.hasRememberedConfirmation, isFalse);
   });
