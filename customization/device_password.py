@@ -133,7 +133,9 @@ def _apply_password_policy(root):
         match event {
             "upgrade_requested" | "day_shared" | "day_reused" | "shared_retry" |
             "read_failed" | "write_failed" | "clear_failed" | "grant_rejected" |
-            "device_unverified" | "save_confirmed" | "day_request_failed" =>
+            "device_unverified" | "save_confirmed" | "day_request_failed" |
+            "identity_cancelled" | "focus_existing" | "retry_cancelled" |
+            "waiting_close" | "cleanup_failed" | "new_attempt" =>
                 log::info!("StatusDesk password confirmation: {}", event),
             _ => {}
         }

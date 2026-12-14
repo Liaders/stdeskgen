@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import '../lib/models/rdgen_device_password_policy.dart';
 import '../lib/models/rdgen_device_password.dart';
 import '../lib/models/rdgen_password_grants.dart';
+import '../lib/models/rdgen_remote_session_lifecycle.dart';
 
 void main() {
   test('Windows reuse one in-flight policy and reject a different account', () async {
@@ -275,10 +276,80 @@ void main() {
       await tester.pumpAndSettle();
       await attempt;
       matcher.expect(model.passwordChallengeFinished('session'), isFalse);
+      matcher.expect(model.identityCancelled('session'), isTrue);
+      matcher.expect(model.identityCancelled('other'), isFalse);
       matcher.expect(logins, 0);
       matcher.expect(requests, 1);
       matcher.expect(find.byType(AlertDialog), findsNothing);
+      if (escape) {
+        await model.sessionAuthenticated('session');
+      } else {
+        await model.queueSave('session', '123', 'mock', false);
+      }
+      matcher.expect(model.identityCancelled('session'), isFalse);
     }
+  });
+
+  test('Retry waits for exact old page; active sessions only receive focus', () async {
+    final windows = RdgenRemoteSessions()..opened('123', 'first');
+    matcher.expect(windows.sessionFor('123'), 'first');
+    bool tab = true, cancelled = false, focused = false;
+    final events = <String>[];
+    Future<String> probe() => windows.prepare('123', hasTab: () => tab,
+      cancelled: (session) => session == 'first' && cancelled,
+      focus: () => focused = true, log: events.add,
+      remove: () {
+        matcher.expect(windows.replacing, isTrue);
+        tab = false;
+      });
+    matcher.expect(await probe(), 'active');
+    matcher.expect(focused, isTrue);
+    cancelled = true;
+    var done = false;
+    final retry = probe().whenComplete(() => done = true);
+    windows.released('123', 'other', success: true);
+    await Future<void>.delayed(Duration.zero);
+    matcher.expect(done, isFalse);
+    matcher.expect(tab, isFalse);
+    matcher.expect(windows.replacing, isFalse);
+    windows.released('123', 'first', success: true);
+    matcher.expect(await retry, 'retry');
+    matcher.expect(windows.sessionFor('123'), isNull);
+    matcher.expect(events, ['focus_existing', 'retry_cancelled', 'waiting_close']);
+  });
+
+  test('A click in the close frame waits for disposal and window hide', () async {
+    final windows = RdgenRemoteSessions()..opened('123', 'old')..startHiding();
+    final hiding = windows.beforeHide();
+    var done = false;
+    final retry = windows.prepare('123', hasTab: () => false,
+        cancelled: (_) => false, remove: () => fail('no tab'),
+        focus: () => fail('no tab'), log: (_) {}).whenComplete(() => done = true);
+    windows.released('123', 'old', success: true);
+    await hiding;
+    matcher.expect(done, isFalse);
+    windows.hidden();
+    matcher.expect(await retry, 'absent');
+  });
+
+  test('Failed disposal cannot silently reuse the previous session', () async {
+    final windows = RdgenRemoteSessions()..opened('123', 'old');
+    windows.released('123', 'old', success: false);
+    matcher.expect(await windows.prepare('123', hasTab: () => false,
+        cancelled: (_) => false, remove: () => fail('no tab'),
+        focus: () => fail('no tab'), log: (_) {}), 'busy');
+  });
+
+  testWidgets('Slow disposal times out safely and a later click can proceed', (tester) async {
+    final windows = RdgenRemoteSessions()..opened('123', 'first');
+    Future<String> probe() => windows.prepare('123', hasTab: () => false,
+        cancelled: (_) => false, remove: () => fail('no tab'),
+        focus: () => fail('no tab'), log: (_) {});
+    final waiting = probe();
+    await tester.pump(const Duration(seconds: 9));
+    matcher.expect(await waiting, 'busy');
+    windows.released('123', 'first', success: true);
+    matcher.expect(await probe(), 'absent');
   });
 
   test('Session preparation carries remember-day support into identity prompts', () async {

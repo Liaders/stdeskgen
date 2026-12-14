@@ -43,6 +43,8 @@ def apply(root, profile=None):
     apply_device_menu(root)
     from device_password import apply as apply_passwords
     apply_passwords(root)
+    from remote_session_lifecycle import apply as apply_session_lifecycle
+    apply_session_lifecycle(root)
     if (root/'src/platform/mod.rs').exists():
         from daily_password import apply as apply_daily_password
         apply_daily_password(root)

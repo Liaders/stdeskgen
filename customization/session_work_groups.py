@@ -103,6 +103,7 @@ def apply(root, desktop=True):
       await ffi.ffiModel.rdgenOrganization.beforeClose(ffi.dialogManager)) return true;
   final res = await _showConnEndAuditDialogCloseCanceled(''', 1)
     translations = {
+        'Previous session is still closing. Please retry.': 'Предыдущий сеанс ещё закрывается. Повторите подключение.',
         'Save device alias': 'Сохранить псевдоним устройства',
         'The organization will be assigned to the device. The current session will end and a new session will begin.': 'Организация будет назначена устройству. Текущий сеанс завершится и начнётся новый.',
         'Choose organization': 'Выберите организацию',

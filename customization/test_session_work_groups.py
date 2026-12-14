@@ -59,6 +59,15 @@ class SessionWorkGroupTests(unittest.TestCase):
             self.assertNotIn('mainSetLocalOption', text[text.index('  String? _rdgen'):text.index('  void _queryAuditGuid')])
             apply_titles(root)
             apply_desktop(root, {'slim_ui': True})
+            remote_tab = (root/'flutter/lib/desktop/pages/remote_tab_page.dart').read_text(encoding='utf-8')
+            remote_page = (root/'flutter/lib/desktop/pages/remote_page.dart').read_text(encoding='utf-8')
+            routing = (root/'flutter/lib/utils/multi_window_manager.dart').read_text(encoding='utf-8')
+            self.assertIn("windowId, 'rdgen-prepare-remote', remoteId", routing)
+            self.assertIn('rdgenDevicePasswords.identityCancelled', remote_tab)
+            self.assertIn('!rdgenRemoteSessions.replacing', remote_tab)
+            self.assertNotIn('with args ${call.arguments}', remote_tab)
+            self.assertLess(remote_page.index('await _ffi.close('), remote_page.index('rdgenRemoteSessions.released('))
+            self.assertLess(remote_page.index('await Get.delete<FFI>(tag: peer)'), remote_page.index('rdgenRemoteSessions.released('))
             dialog = (root/'flutter/lib/common/widgets/dialog.dart').read_text(encoding='utf-8')
             prompt = dialog[dialog.index('_connectDialog(\n  SessionID sessionId,'):dialog.index('void showWaitUacDialog(')]
             self.assertLess(prompt.index('dialogManager.show((setState'), prompt.index('await rdgenPasswordPolicies.load'))
@@ -121,6 +130,8 @@ class SessionWorkGroupTests(unittest.TestCase):
             shutil.copyfile(Path(__file__).with_name('compact_session_toolbar_test.dart'), root/'test/toolbar_test.dart')
             shutil.copyfile(Path(__file__).with_name('organization_editor_test.dart'), root/'test/editor_test.dart')
             shutil.copyfile(Path(__file__).with_name('device_password_test.dart'), root/'test/device_password_test.dart')
+            shutil.copyfile(Path(__file__).with_name('remote_session_lifecycle.dart'),
+                            root/'lib/models/rdgen_remote_session_lifecycle.dart')
             (root/'pubspec.yaml').write_text('name: session_work_groups_test\nenvironment:\n  sdk: ">=3.5.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\ndev_dependencies:\n  ffi: ^2.1.0\n  crypto: ^3.0.3\n  url_launcher: ^6.3.0\n  flutter_test:\n    sdk: flutter\n', encoding='utf-8')
             # Exercise the generated upstream rendering classes, not stand placeholders.
             with tempfile.TemporaryDirectory() as upstream_directory:

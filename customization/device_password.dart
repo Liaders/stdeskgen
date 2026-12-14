@@ -63,11 +63,13 @@ class RdgenDevicePasswords extends ChangeNotifier {
   final Set<String> _serverPasswordAttempts = {};
   final Map<String, _SessionPasswordFlow> _sessionFlows = {};
   final Set<String> _finishedChallenges = {};
+  final Set<String> _cancelledIdentity = {};
   bool get hasRememberedConfirmation => authorized && _rememberedDay &&
       _grant != null && _expires != null && DateTime.now().isBefore(_expires!);
   void reset() {
     for (final flow in _sessionFlows.values) { flow.stop(); }
     _finishedChallenges.clear();
+    _cancelledIdentity.clear();
     if (_token.isNotEmpty) unawaited(_sharedGrant('clear', token: _token, server: _server,
       grant: _grant));
     _generation++;
@@ -301,10 +303,22 @@ class RdgenDevicePasswords extends ChangeNotifier {
 
   bool serverPasswordAttempted(String session) => _serverPasswordAttempts.contains(session);
 
-  void beginPasswordChallenge(String session) => _finishedChallenges.remove(session);
+  void beginPasswordChallenge(String session) {
+    _cancelledIdentity.remove(session);
+    _finishedChallenges.remove(session);
+  }
+  bool identityCancelled(String session) =>
+      _cancelledIdentity.contains(session) && !passwordChallengeFinished(session);
+
+  void _cancelIdentity(String? session) {
+    if (session == null || passwordChallengeFinished(session)) return;
+    _cancelledIdentity.add(session);
+    rdgenConfirmationEvent('identity_cancelled');
+  }
   bool passwordChallengeFinished(String session) => _finishedChallenges.contains(session);
 
   Future<void> sessionAuthenticated(String session) async {
+    _cancelledIdentity.remove(session);
     _finishedChallenges.add(session);
     final flow = _sessionFlows[session];
     if (flow != null) {
@@ -314,6 +328,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
   }
 
   void closeSession(String session) {
+    _cancelledIdentity.remove(session);
     _finishedChallenges.add(session);
     _sessionFlows[session]?.stop();
     discardSave(session);
@@ -395,6 +410,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
   Future<void> queueSave(
       String session, String id, String password, bool save,
       {String? accountPassword, bool rememberDay = false}) async {
+    // The operator submitted the device password, even if saving is off.
+    _cancelledIdentity.remove(session);
     _pendingSaves.remove(session);
     if (!save) return;
     final token = currentToken(), server = await currentServer();
@@ -455,6 +472,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
       return;
     }
     _busy = true;
+    if (session != null) _cancelledIdentity.remove(session);
     final token = _token, server = _server;
     final generation = _generation;
     final base = Uri.parse(server);
@@ -609,7 +627,10 @@ class RdgenDevicePasswords extends ChangeNotifier {
                               child: Text(translate('Confirm in browser'))),
                       ]));
         }
-        if (method == null) return;
+        if (method == null) {
+          _cancelIdentity(session);
+          return;
+        }
         http.Response confirmation;
         final canRemember = !deleteAll && (rememberSupported ?? rememberDaySupported);
         if (method == 'password') {
@@ -618,7 +639,10 @@ class RdgenDevicePasswords extends ChangeNotifier {
           if (password == null) {
             final entered = await prompt<({String password, bool rememberDay})>(
                 (_) => _PasswordPrompt(canRemember: canRemember));
-            if (entered == null) return;
+            if (entered == null) {
+              _cancelIdentity(session);
+              return;
+            }
             password = entered.password;
             rememberDay = entered.rememberDay;
           }
@@ -660,6 +684,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
                               onPressed: () {
                                 if (cancelled) return;
                                 cancelled = true;
+                                _cancelIdentity(session);
                                 if (!cancellation.isCompleted)
                                   cancellation.complete();
                                 client.close();

@@ -26,8 +26,17 @@ class SlimUiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);self.fixture(root)
             home=root/'flutter/lib/desktop/pages/desktop_home_page.dart'
-            original_sidebar=home.read_bytes()
+            # Both layouts include StatusDesk's shared service information and
+            # window defaults. Compare Slim against the standard StatusDesk UI.
+            with tempfile.TemporaryDirectory() as standard:
+                plain=Path(standard)/'standard'
+                shutil.copytree(root, plain)
+                apply_desktop_ui(plain, {'slim_ui': False})
+                original_sidebar=(plain/home.relative_to(root)).read_bytes()
             apply_desktop_ui(root, {'slim_ui': True})
+            generated=home.read_text(encoding='utf-8')
+            self.assertNotIn('translate("desk_tip")', generated)
+            self.assertIn("key: kOptionOpenNewConnInTabs, value: 'N'", generated)
             self.assertIn('RdgenWinterPane(builder: buildLeftPane)', home.read_text(encoding='utf-8'))
             self.assertEqual(home.read_text(encoding='utf-8').split('  buildIDBoard(', 1)[1],
                              original_sidebar.decode('utf-8').replace('\r\n', '\n').split('  buildIDBoard(', 1)[1])
