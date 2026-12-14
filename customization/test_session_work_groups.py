@@ -134,6 +134,7 @@ class SessionWorkGroupTests(unittest.TestCase):
                 '  get: 4.6.6\n  flutter_svg: 2.0.10+1\ndev_dependencies:'), encoding='utf-8')
             (root/'lib/models/platform_model.dart').write_text('''class _Bind {
   final options = <String,String>{};
+  String mainGetCommonSync({required String key}) => '';
   String mainGetLocalOption({required String key}) => options[key] ?? '';
   Future<String> mainGetApiServer() async => 'https://console.test';
   Future<void> mainSetLocalOption({required String key, required String value}) async { options[key] = value; }

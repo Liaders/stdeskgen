@@ -198,6 +198,8 @@ def apply(root, desktop=True):
         "Reconnect via WebSocket": "Переподключиться через WebSocket",
         "Could not enable WebSocket": "Не удалось включить WebSocket",
         "secure_tcp_vpn_tip": "Эта ошибка может возникать при включённом VPN. Попробуйте выключить VPN или добавить StatusDesk в исключения VPN. Чтобы пользоваться StatusDesk при включённом VPN, включите WebSocket: Настройки → Сеть → Использовать WebSocket.",
+        "Device password saved. Other windows may ask for your account password again.": "Пароль устройства сохранён. В других окнах может снова потребоваться пароль аккаунта.",
+        "Other windows may ask for your account password again.": "В других окнах может снова потребоваться пароль аккаунта.",
         "Device password saved on server": "Пароль устройства сохранён на сервере",
         "Next time, your account password will be enough to access this device.": "Для последующего доступа к устройству не понадобится вводить пароль устройства — достаточно пароля вашей учётной записи.",
         "Connect using saved device password": "Подключиться с сохранённым паролем",

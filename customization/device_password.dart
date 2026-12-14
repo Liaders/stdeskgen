@@ -46,7 +46,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
         currentToken = currentToken ??
             (() => bind.mainGetLocalOption(key: 'access_token')),
         currentServer = currentServer ?? (() => bind.mainGetApiServer()),
-        grantTransport = grantTransport ?? rdgenPasswordGrantRequest;
+        grantTransport = grantTransport ?? rdgenPasswordGrantBroker.handle;
   final Map<String, Map<String, dynamic>> _devices = {};
   final Map<String, ({String id, String password, String token, String server, String? accountPassword, bool rememberDay})>
       _pendingSaves = {};
@@ -96,20 +96,37 @@ class RdgenDevicePasswords extends ChangeNotifier {
 
   Future<dynamic> _sharedGrant(String operation, {String? token, String? server,
       String? grant}) async {
-    try {
-      return await grantTransport({
-        'operation': operation,
-        'token': token ?? _token,
-        'server': server ?? _server,
-        if (grant != null) 'grant': grant,
-        if (operation == 'write') ...{
-          'grant': _grant, 'expires': _expires?.millisecondsSinceEpoch,
-          'remember_day': _rememberedDay,
-        },
-      }).timeout(const Duration(seconds: 2));
-    } catch (_) {
-      return null;
+    final request = {
+      'operation': operation,
+      'token': token ?? _token,
+      'server': server ?? _server,
+      if (grant != null) 'grant': grant,
+      if (operation == 'write') ...{
+        'grant': _grant, 'expires': _expires?.millisecondsSinceEpoch,
+        'remember_day': _rememberedDay,
+      },
+    };
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) rdgenConfirmationEvent('shared_retry');
+      try {
+        final response = await grantTransport(request).timeout(const Duration(seconds: 2));
+        if (response is! Map || response['supported'] != true ||
+            !response.containsKey('confirmation')) continue;
+        final data = response['confirmation'];
+        if (data == null && operation != 'write') return response;
+        if (data is! Map || data['grant'] is! String || (data['grant'] as String).isEmpty ||
+            data['expires'] is! int || data['expires'] <= DateTime.now().millisecondsSinceEpoch) continue;
+        if (operation == 'write') {
+          final day = data['remember_day'] == true;
+          if (!day && (request['remember_day'] == true || data['grant'] != request['grant'])) continue;
+        }
+        return response;
+      } catch (_) {
+        // Never log the exception: the bridge arguments contain a grant.
+      }
     }
+    rdgenConfirmationEvent('${operation}_failed');
+    return null;
   }
 
   Future<void> refreshConfirmation() async {
@@ -402,6 +419,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
     final pending = _pendingSaves.remove(session);
     if (pending == null || !await current(pending.token, pending.server)) return;
     if (!passwordVerified) {
+      rdgenConfirmationEvent('device_unverified');
       if (context.mounted) showToast(translate('Device did not confirm password authentication. Password was not saved.'));
       return;
     }
@@ -510,11 +528,18 @@ class RdgenDevicePasswords extends ChangeNotifier {
       if (!await current(token, server) ||
           cancelled || flow?.stopped == true ||
           generation != _generation) throw StateError('cancelled');
-      if (response.statusCode == 401) {
-        final rejectedGrant = request.headers['X-StatusDesk-Password-Grant'];
-        if (rejectedGrant != null) await _sharedGrant('clear', grant: rejectedGrant);
-        _grant = null;
-        _expires = null;
+      if (response.statusCode == 401 || response.statusCode == 428) {
+        final rejected = request.headers['X-StatusDesk-Password-Grant'];
+        if (rejected != null && !deleteAll) {
+          rdgenConfirmationEvent('grant_rejected');
+          await _sharedGrant('clear', token: token, server: server, grant: rejected);
+        }
+        if (generation != _generation) throw StateError('cancelled');
+        if (_grant == rejected || response.statusCode == 401) {
+          _grant = null;
+          _expires = null;
+          _rememberedDay = false;
+        }
       }
       if (response.statusCode == 429)
         _retryAt = DateTime.now().add(Duration(
@@ -550,21 +575,26 @@ class RdgenDevicePasswords extends ChangeNotifier {
       }
     }
 
-    Future<http.Response> operation() => deleteAll
+    Future<http.Response> operation({bool useGrant = true}) => deleteAll
         ? post('saved-passwords/delete-all', {'confirm': true}, grant: true)
         : saving == null
         ? post('devices/${Uri.encodeComponent(id)}/saved-password/reveal', {},
             grant: true)
         : post('devices/${Uri.encodeComponent(id)}/saved-password',
             {'password': saving},
-            grant: true);
+            grant: useGrant);
+    var shareFailed = false;
+    var requestingDay = false;
     try {
       if (!deleteAll) await refreshConfirmation();
-      var response = await operation();
+      // A short grant would make the server accept the save immediately,
+      // skipping the operator's explicit request for a day confirmation.
+      final upgrade = saving != null && rememberSupported == true && rememberDay &&
+          accountPassword != null && _grant != null && !hasRememberedConfirmation;
+      if (upgrade) rdgenConfirmationEvent('upgrade_requested');
+      if (!deleteAll && hasRememberedConfirmation) rdgenConfirmationEvent('day_reused');
+      var response = await operation(useGrant: !upgrade);
       if (response.statusCode == 428) {
-        if (!deleteAll && _grant != null) await _sharedGrant('clear', grant: _grant);
-        _grant = null;
-        _expires = null;
         if (requireExistingGrant) return;
         final methods = decode(response)['error']?['methods'];
         if (!context.mounted || methods is! List)
@@ -603,10 +633,12 @@ class RdgenDevicePasswords extends ChangeNotifier {
             rememberDay = entered.rememberDay;
           }
           if (password == null) return;
+          requestingDay = canRemember && rememberDay;
           confirmation = await post('password-confirmations',
               {'method': 'password', 'password': password,
                 if (canRemember) 'remember_until_end_of_day': rememberDay});
         } else if (method == 'oidc') {
+          requestingDay = canRemember && rememberDay;
           final start =
               await post('password-confirmations', {'method': 'oidc',
                 if (canRemember) 'remember_until_end_of_day': rememberDay});
@@ -690,16 +722,21 @@ class RdgenDevicePasswords extends ChangeNotifier {
         final data = decode(confirmation);
         final expiration =
             DateTime.tryParse(data['expires_at'] as String? ?? '');
-        if (data['grant'] is! String ||
-            expiration == null ||
-            data['expires_in'] is! int) throw StateError('unavailable');
-        if (!await current(token, server)) return;
+        if (data['grant'] is! String || (data['grant'] as String).isEmpty ||
+            expiration == null || !expiration.isAfter(DateTime.now()) ||
+            data['expires_in'] is! int || data['expires_in'] <= 0) throw StateError('unavailable');
+        if (!await current(token, server) || generation != _generation) return;
         _grant = data['grant'] as String;
         _rememberedDay = canRemember && rememberDay;
         final relative = DateTime.now()
             .add(Duration(seconds: (data['expires_in'] as int).clamp(0, _rememberedDay ? 90000 : 300)));
         _expires = expiration.isBefore(relative) ? expiration : relative;
-        if (!deleteAll) await _sharedGrant('write');
+        requestingDay = false;
+        if (!deleteAll) {
+          final ack = await _sharedGrant('write');
+          shareFailed = ack == null && _rememberedDay;
+          if (_rememberedDay && !shareFailed) rdgenConfirmationEvent('day_shared');
+        }
         response = await operation();
       }
       require(response, 200);
@@ -722,7 +759,10 @@ class RdgenDevicePasswords extends ChangeNotifier {
       }
       if (saving != null) {
         if (decode(response)['saved'] != true) throw StateError('unavailable');
-        showToast(translate('Device password saved on server'));
+        rdgenConfirmationEvent('save_confirmed');
+        showToast(translate(shareFailed
+            ? 'Device password saved. Other windows may ask for your account password again.'
+            : 'Device password saved on server'));
         await rdgenNotifyDeviceChanged(base, id);
         return;
       }
@@ -731,7 +771,9 @@ class RdgenDevicePasswords extends ChangeNotifier {
           !await current(token, server) ||
           generation != _generation) return;
       await consume(password);
+      if (shareFailed) showToast(translate('Other windows may ask for your account password again.'));
     } catch (failure) {
+      if (requestingDay) rdgenConfirmationEvent('day_request_failed');
       if (!cancelled && flow?.stopped != true &&
           generation == _generation &&
           await current(token, server)) {

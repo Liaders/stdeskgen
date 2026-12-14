@@ -36,6 +36,11 @@ class ProductionSourceTests(unittest.TestCase):
                            env=env, cwd=root, check=True)
             subprocess.run([sys.executable, str(tools / 'apply_version.py'), '--source', '.',
                             '--base-version', base, '--display-version', base + '.1'], cwd=root, check=True)
+            ffi = (root/'src/flutter_ffi.rs').read_text(encoding='utf-8')
+            self.assertEqual(ffi.count('static RDGEN_CONFIRMATION:'), 1)
+            self.assertIn('RDGEN_CONFIRMATION.lock().unwrap().clear()', ffi)
+            self.assertIn('rdgen-confirmation-cas:', ffi)
+            self.assertNotIn('rdgen-password-grant', (root/'flutter/lib/utils/multi_window_manager.dart').read_text(encoding='utf-8'))
             connection = (root/'src/server/connection.rs').read_text(encoding='utf-8')
             self.assertEqual(connection.count('self.rdgen_password_verified = true;'), 1)
             accepted = connection.index('self.rdgen_password_verified = true;')

@@ -201,6 +201,35 @@ void main() {
     matcher.expect(response?['confirmation'], isNull);
   });
 
+  test('A concurrent day confirmation wins over a later-expiring short one', () async {
+    const scope = {'token': 'token', 'server': 'https://console.test'};
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var slot = '';
+    var collisions = 0;
+    String exchange(String key) {
+      if (key == 'rdgen-confirmation-read') return slot;
+      final pair = jsonDecode(key.substring('rdgen-confirmation-cas:'.length));
+      if (slot.isEmpty) {
+        // Another engine committed its grant between the read and the write.
+        slot = jsonEncode({...jsonDecode(pair[1]) as Map,
+          'grant': 'day', 'expires': now + 60000, 'remember_day': true});
+        collisions++;
+      }
+      if (pair[0] != slot) return 'retry';
+      slot = pair[1];
+      return 'ok';
+    }
+    final broker = RdgenPasswordGrantBroker(
+        currentToken: () => 'token', currentServer: () async => 'https://console.test',
+        native: exchange);
+    final response = await broker.handle({...scope, 'operation': 'write',
+      'grant': 'short', 'expires': now + 300000, 'remember_day': false});
+    matcher.expect(collisions, 1);
+    matcher.expect(response?['confirmation']?['grant'], 'day');
+    matcher.expect(response?['confirmation']?['expires'], now + 60000);
+    matcher.expect(response?['confirmation']?['remember_day'], isTrue);
+  });
+
   testWidgets('Only manual server login opens identity confirmation; Cancel and Escape leave the session open',
       (tester) async {
     for (final escape in [false, true]) {
@@ -546,75 +575,118 @@ void main() {
     await model.completeSave(context, 'success', passwordVerified: true);
     matcher.expect(writes, 1);
   });
-  testWidgets(
-      'Inline account confirmation is reused when saving another device in another window',
-      (tester) async {
-    late BuildContext context;
-    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
-      context = c;
-      return const Scaffold();
-    })));
-    final options = <String, String>{'access_token': 'token'};
-    final policies = RdgenPasswordPolicies(
-        getOption: (key) => options[key] ?? '',
-        setOption: (key, value) async { options[key] = value; },
-        currentServer: () async => 'https://console.test',
-        clientFactory: () => MockClient((_) async => http.Response(
-            '{"version":1,"is_owned":false,"can_save":true,"can_reveal":true}', 200)));
-    await policies.acceptCapabilities(
-        'token', 'https://console.test', {'version': 1, 'policy_version': 1, 'remember_until_end_of_day_supported': true});
-    final requests = <http.Request>[];
-    final broker = RdgenPasswordGrantBroker(
-        currentToken: () => 'token',
-        currentServer: () async => 'https://console.test');
-    RdgenDevicePasswords window() => RdgenDevicePasswords(
-        policies: policies,
-        grantTransport: broker.handle,
-        currentToken: () => 'token',
-        currentServer: () async => 'https://console.test',
-        requestOverride: (request) async {
-          requests.add(request);
-          if (request.url.path.endsWith('/password-confirmations')) {
-            matcher.expect(jsonDecode(request.body),
-                {'method': 'password', 'password': ' account secret ', 'remember_until_end_of_day': true});
-            return http.Response(jsonEncode({
-              'grant': 'confirmed',
-              'expires_in': 14400,
-              'expires_at': DateTime.now().toUtc().add(const Duration(hours: 4)).toIso8601String(),
-            }), 200);
-          }
-          matcher.expect(jsonDecode(request.body), {'password': 'device secret'});
-          if (request.headers['X-StatusDesk-Password-Grant'] != 'confirmed') {
-            return http.Response(
-                '{"error":{"code":"confirmation_required","methods":["password","oidc"]}}', 428);
-          }
-          return http.Response('{"saved":true}', 200);
+  for (final scenario in ['fresh', 'short', 'retry', 'unavailable']) {
+    testWidgets(
+        'Inline account confirmation is reused when saving another device in another window: $scenario',
+        (tester) async {
+      late BuildContext context;
+      await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+        context = c;
+        return const Scaffold();
+      })));
+      final options = <String, String>{'access_token': 'token'};
+      final policies = RdgenPasswordPolicies(
+          getOption: (key) => options[key] ?? '',
+          setOption: (key, value) async { options[key] = value; },
+          currentServer: () async => 'https://console.test',
+          clientFactory: () => MockClient((_) async => http.Response(
+              '{"version":1,"is_owned":false,"can_save":true,"can_reveal":true}', 200)));
+      await policies.acceptCapabilities(
+          'token', 'https://console.test', {'version': 1, 'policy_version': 1, 'remember_until_end_of_day_supported': true});
+      final requests = <http.Request>[];
+      var slot = '';
+      var writes = 0;
+      String native(String key) {
+        if (key == 'rdgen-confirmation-read') return slot;
+        const prefix = 'rdgen-confirmation-cas:';
+        final pair = jsonDecode(key.substring(prefix.length));
+        if (pair[0] != slot) return 'retry';
+        slot = pair[1];
+        return 'ok';
+      }
+      RdgenPasswordGrantBroker broker() => RdgenPasswordGrantBroker(
+          currentToken: () => 'token', native: native,
+          currentServer: () async => 'https://console.test');
+      if (scenario == 'short') {
+        await broker().handle({
+          'operation': 'write', 'token': 'token', 'server': 'https://console.test',
+          'grant': 'five-minutes', 'expires': DateTime.now().millisecondsSinceEpoch + 300000,
+          'remember_day': false,
         });
-    final model = window();
-    final nextWindow = window();
-    await nextWindow.prepareDevice('456', await policies.load('456'));
-    matcher.expect(nextWindow.hasRememberedConfirmation, isFalse);
-    await model.queueSave('session', '123', 'device secret', true,
-        accountPassword: ' account secret ', rememberDay: true);
-    matcher.expect(requests, isEmpty);
-    await model.completeSave(context, 'session', passwordVerified: true);
-    matcher.expect(requests.length, 3);
-    matcher.expect(find.byType(AlertDialog), findsNothing);
-    matcher.expect(find.byType(SimpleDialog), findsNothing);
-    await model.completeSave(context, 'session', passwordVerified: true);
-    matcher.expect(requests.length, 3);
-    matcher.expect(model.hasRememberedConfirmation, isTrue);
-    // A dialog opened before the grant was published must refresh on Save selection.
-    matcher.expect(nextWindow.hasRememberedConfirmation, isFalse);
-    await nextWindow.refreshConfirmation();
-    matcher.expect(nextWindow.hasRememberedConfirmation, isTrue);
-    await nextWindow.queueSave('next', '456', 'device secret', true);
-    await nextWindow.completeSave(context, 'next', passwordVerified: true);
-    matcher.expect(requests.length, 4);
-    matcher.expect(requests.last.url.path, endsWith('/devices/456/saved-password'));
-    model.reset();
-    matcher.expect(model.hasRememberedConfirmation, isFalse);
-  });
+      }
+      RdgenDevicePasswords window() {
+        final owner = broker();
+        return RdgenDevicePasswords(
+          policies: policies,
+          grantTransport: (message) async {
+            if (message['operation'] == 'write') {
+              writes++;
+              if (scenario == 'unavailable' || (scenario == 'retry' && writes == 1)) {
+                return {'supported': true, 'confirmation': null};
+              }
+            }
+            return owner.handle(message);
+          },
+          currentToken: () => 'token',
+          currentServer: () async => 'https://console.test',
+          requestOverride: (request) async {
+            requests.add(request);
+            if (request.url.path.endsWith('/password-confirmations')) {
+              matcher.expect(jsonDecode(request.body),
+                  {'method': 'password', 'password': ' account secret ', 'remember_until_end_of_day': true});
+              return http.Response(jsonEncode({
+                'grant': 'confirmed',
+                'expires_in': 14400,
+                'expires_at': DateTime.now().toUtc().add(const Duration(hours: 4)).toIso8601String(),
+              }), 200);
+            }
+            matcher.expect(jsonDecode(request.body), {'password': 'device secret'});
+            if (!['five-minutes', 'confirmed'].contains(request.headers['X-StatusDesk-Password-Grant'])) {
+              return http.Response(
+                  '{"error":{"code":"confirmation_required","methods":["password","oidc"]}}', 428);
+            }
+            return http.Response('{"saved":true}', 200);
+          });
+      }
+      final model = window();
+      final nextWindow = window();
+      await nextWindow.prepareDevice('456', await policies.load('456'));
+      matcher.expect(nextWindow.hasRememberedConfirmation, isFalse);
+      await model.queueSave('session', '123', 'device secret', true,
+          accountPassword: ' account secret ', rememberDay: true);
+      matcher.expect(requests, isEmpty);
+      await model.completeSave(context, 'session', passwordVerified: true);
+      matcher.expect(requests.length, 3);
+      matcher.expect(requests.first.headers['X-StatusDesk-Password-Grant'], isNull);
+      matcher.expect(requests.last.headers['X-StatusDesk-Password-Grant'], 'confirmed');
+      matcher.expect(writes, ['retry', 'unavailable'].contains(scenario) ? 2 : 1);
+      matcher.expect(slot, isNot(contains('account secret')));
+      matcher.expect(slot, isNot(contains('device secret')));
+      matcher.expect(slot, isNot(contains('"token"')));
+      matcher.expect(find.byType(AlertDialog), findsNothing);
+      matcher.expect(find.byType(SimpleDialog), findsNothing);
+      await model.completeSave(context, 'session', passwordVerified: true);
+      matcher.expect(requests.length, 3);
+      matcher.expect(model.hasRememberedConfirmation, isTrue);
+      // A dialog opened before the grant was published must refresh on Save selection.
+      matcher.expect(nextWindow.hasRememberedConfirmation, isFalse);
+      await nextWindow.refreshConfirmation();
+      if (scenario == 'unavailable') {
+        matcher.expect(nextWindow.hasRememberedConfirmation, isFalse);
+        return;
+      }
+      final laterWindow = window();
+      await laterWindow.prepareDevice('789', await policies.load('789'));
+      matcher.expect(laterWindow.hasRememberedConfirmation, isTrue);
+      matcher.expect(nextWindow.hasRememberedConfirmation, isTrue);
+      await nextWindow.queueSave('next', '456', 'device secret', true);
+      await nextWindow.completeSave(context, 'next', passwordVerified: true);
+      matcher.expect(requests.length, 4);
+      matcher.expect(requests.last.url.path, endsWith('/devices/456/saved-password'));
+      model.reset();
+      matcher.expect(model.hasRememberedConfirmation, isFalse);
+    });
+  }
   testWidgets(
       'A single key click shows information without revealing a password or connecting',
       (tester) async {

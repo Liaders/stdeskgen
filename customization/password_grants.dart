@@ -1,20 +1,43 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'platform_model.dart';
 
-// Installed by the existing desktop window manager. Grant values stay in memory.
-Future<dynamic> Function(Map<String, dynamic>)? rdgenPasswordGrantTransport;
+// All Flutter engines in the client load the same Rust library. Compare and
+// exchange prevents a stale response from erasing a newer grant in another tab.
+final rdgenPasswordGrantBroker = RdgenPasswordGrantBroker(
+  currentToken: () => bind.mainGetLocalOption(key: 'access_token'),
+  currentServer: () => bind.mainGetApiServer(),
+  native: (key) => bind.mainGetCommonSync(key: key),
+);
 
-Future<dynamic> rdgenPasswordGrantRequest(Map<String, dynamic> request) async =>
-    rdgenPasswordGrantTransport == null ? null : await rdgenPasswordGrantTransport!(request);
+void rdgenConfirmationEvent(String event) {
+  try {
+    bind.mainGetCommonSync(key: 'rdgen-confirmation-event:$event');
+  } catch (_) {
+    // Diagnostic output must never affect authentication.
+  }
+}
 
 class RdgenPasswordGrantBroker {
   final String Function() currentToken;
   final Future<String> Function() currentServer;
-  Map<String, dynamic>? _confirmation;
+  final String Function(String)? native;
+  String _memory = '';
 
   RdgenPasswordGrantBroker({
     required this.currentToken,
     required this.currentServer,
+    this.native,
   });
+
+  bool _exchange(String old, String next) {
+    if (native != null) {
+      return native!('rdgen-confirmation-cas:${jsonEncode([old, next])}') == 'ok';
+    }
+    if (_memory != old) return false;
+    _memory = next;
+    return true;
+  }
 
   Future<Map<String, dynamic>?> handle(dynamic request) async {
     if (request is! Map) return null;
@@ -22,43 +45,46 @@ class RdgenPasswordGrantBroker {
     final server = await currentServer();
     if (token.isEmpty || token != currentToken() ||
         request['token'] != token || request['server'] != server) return null;
-    if (_confirmation?['token'] != token || _confirmation?['server'] != server ||
-        (_confirmation?['expires'] as int? ?? 0) <= DateTime.now().millisecondsSinceEpoch) {
-      _confirmation = null;
+    final scope = sha256.convert(utf8.encode(jsonEncode([token, server]))).toString();
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final old = native?.call('rdgen-confirmation-read') ?? _memory;
+      if (token != currentToken()) return null;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      Map<String, dynamic>? entry = old.isEmpty ? null : jsonDecode(old);
+      if (entry?['scope'] != scope || (entry?['expires'] as int? ?? 0) <= now) {
+        entry = null;
+      }
+      switch (request['operation']) {
+        case 'write':
+          final grant = request['grant'];
+          final expires = request['expires'];
+          final day = request['remember_day'] == true;
+          if (grant is! String || grant.isEmpty || expires is! int ||
+              expires <= now || expires > now + 90000000) return null;
+          // Even just before midnight a short confirmation must not displace
+          // an explicit end-of-day choice.
+          if (entry?['remember_day'] == true &&
+              (!day || (entry!['expires'] as int) > expires)) break;
+          entry = {'scope': scope, 'grant': grant, 'expires': expires, 'remember_day': day};
+          break;
+        case 'clear':
+          if (request['grant'] == null || request['grant'] == entry?['grant']) {
+            entry = null;
+          }
+          break;
+        case 'read':
+          break;
+        default:
+          return null;
+      }
+      final next = entry == null ? '' : jsonEncode(entry);
+      if (next != old && !_exchange(old, next)) continue;
+      return {'supported': true, 'confirmation': entry == null ? null : {
+        'grant': entry['grant'],
+        'expires': entry['expires'],
+        'remember_day': entry['remember_day'],
+      }};
     }
-    switch (request['operation']) {
-      case 'write':
-        final grant = request['grant'];
-        final expires = request['expires'];
-        final now = DateTime.now().millisecondsSinceEpoch;
-        if (grant is! String || grant.isEmpty || expires is! int ||
-            expires <= now || expires > now + 90000000) return null;
-        if (_confirmation?['remember_day'] == true &&
-            (_confirmation!['expires'] as int) > expires) break;
-        _confirmation = {
-          'token': token, 'server': server, 'grant': grant, 'expires': expires,
-          'remember_day': request['remember_day'] == true,
-        };
-        break;
-      case 'clear':
-        if (request['grant'] == null || request['grant'] == _confirmation?['grant']) {
-          _confirmation = null;
-        }
-        break;
-      case 'read':
-        break;
-      default:
-        return null;
-    }
-    return {'supported': true, 'confirmation': _confirmation == null ? null : {
-      'grant': _confirmation!['grant'],
-      'expires': _confirmation!['expires'],
-      'remember_day': _confirmation!['remember_day'],
-    }};
+    return null;
   }
 }
-
-final rdgenPasswordGrantBroker = RdgenPasswordGrantBroker(
-  currentToken: () => bind.mainGetLocalOption(key: 'access_token'),
-  currentServer: () => bind.mainGetApiServer(),
-);

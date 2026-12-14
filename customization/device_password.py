@@ -29,11 +29,10 @@ def apply(root):
     manager = root/'flutter/lib/utils/multi_window_manager.dart'
     source = manager.read_text(encoding='utf-8')
     anchor = '    DesktopMultiWindow.setMethodHandler(handler);'
-    if source.count(anchor) != 1: raise ValueError('Incompatible shared password confirmation handler')
-    source = "import '../models/rdgen_password_grants.dart';\nimport '../models/rdgen_device_password_policy.dart';\nimport '../models/rdgen_device_password.dart';\n" + source
+    if source.count(anchor) != 1: raise ValueError('Incompatible shared device policy handler')
+    source = "import '../models/rdgen_device_password_policy.dart';\nimport '../models/rdgen_device_password.dart';\n" + source
     source = source.replace(anchor, """    Future<dynamic> askMain(String method, Map<String, dynamic> request) =>
         DesktopMultiWindow.invokeMethod(kMainWindowId, method, request);
-    rdgenPasswordGrantTransport = (request) => askMain('rdgen-password-grant', request);
     if (kWindowType != WindowType.Main) {
       rdgenPasswordPolicies.fromMainWindow = (args) =>
           askMain('rdgen-device-policy', args);
@@ -46,9 +45,6 @@ def apply(root):
               RdgenPasswordPolicy.fromMap(policy));
         }
         return policy;
-      }
-      if (call.method == 'rdgen-password-grant') {
-        return rdgenPasswordGrantBroker.handle(call.arguments);
       }
       return handler == null ? null : await handler(call, fromWindowId);
     });""", 1)
@@ -113,6 +109,41 @@ def _apply_password_policy(root):
         if text.count(old) != 1:
             raise ValueError('Incompatible password policy: ' + old[:80])
         path.write_text(text.replace(old, new), encoding='utf-8')
+    ffi = root/'src/flutter_ffi.rs'
+    if ffi.exists():
+        # One process, many Flutter engines. Never store this value in config or IPC.
+        entry = 'pub fn main_get_common_sync(key: String) -> SyncReturn<String> {'
+        patch(ffi, entry, """static RDGEN_CONFIRMATION: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+""" + entry + """
+    if key == "rdgen-confirmation-read" {
+        return SyncReturn(RDGEN_CONFIRMATION.lock().unwrap().clone());
+    }
+    if let Some(payload) = key.strip_prefix("rdgen-confirmation-cas:") {
+        if let Ok((old, new)) = serde_json::from_str::<(String, String)>(payload) {
+            let mut slot = RDGEN_CONFIRMATION.lock().unwrap();
+            if *slot == old {
+                *slot = new;
+                return SyncReturn("ok".to_owned());
+            }
+        }
+        return SyncReturn("retry".to_owned());
+    }
+    if let Some(event) = key.strip_prefix("rdgen-confirmation-event:") {
+        match event {
+            "upgrade_requested" | "day_shared" | "day_reused" | "shared_retry" |
+            "read_failed" | "write_failed" | "clear_failed" | "grant_rejected" |
+            "device_unverified" | "save_confirmed" | "day_request_failed" =>
+                log::info!("StatusDesk password confirmation: {}", event),
+            _ => {}
+        }
+        return SyncReturn(String::new());
+    }""")
+        setter = 'pub fn main_set_local_option(key: String, value: String) {'
+        patch(ffi, setter, setter + """
+    if key == "access_token" && (value.is_empty() || value != get_local_option(key.clone())) {
+        RDGEN_CONFIRMATION.lock().unwrap().clear();
+    }""")
     pub = root/'flutter/pubspec.yaml'
     if pub.exists():
         text = pub.read_text(encoding='utf-8')
