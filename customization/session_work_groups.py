@@ -174,6 +174,7 @@ def apply(root, desktop=True):
         "You may be asked to confirm your identity with your account password.": "При необходимости потребуется подтвердить личность паролем вашей учётной записи.",
         "Got it": "Понятно",
         "Automatically use password from server": "Автоматически использовать пароль с сервера",
+        "For this device while your account confirmation is valid.": "Для этого устройства, пока действует подтверждение личности.",
         "Use for this device on this computer while your account confirmation is valid.": "Для этого устройства на этом компьютере, пока действует подтверждение вашей учётной записи.",
         "The server password did not work. Enter the device password.": "Серверный пароль не подошёл. Введите пароль устройства.",
         "Could not save automatic connection preference": "Не удалось сохранить настройку автоматического подключения",

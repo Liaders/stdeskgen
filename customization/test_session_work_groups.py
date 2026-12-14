@@ -63,7 +63,11 @@ class SessionWorkGroupTests(unittest.TestCase):
             prompt = dialog[dialog.index('_connectDialog(\n  SessionID sessionId,'):dialog.index('void showWaitUacDialog(')]
             self.assertLess(prompt.index('dialogManager.show((setState'), prompt.index('await rdgenPasswordPolicies.load'))
             self.assertIn('RdgenServerPasswordButton(', dialog)
-            self.assertNotIn('Automatically use password from server', dialog)
+            option = prompt.index('RdgenAutomaticPasswordOption(')
+            self.assertLess(prompt.index('RdgenServerPasswordButton('), option)
+            self.assertLess(option, prompt.index('const Divider(height: 24)', option))
+            self.assertIn('if (automaticKey != null)', prompt)
+            self.assertEqual(prompt.count('rdgenDevicePasswords.automaticLogin('), 1)
             core = (root/'src/client.rs').read_text(encoding='utf-8')
             self.assertIn('self.remember && rdgen_local_password_allowed(&self.id)', core)
             self.assertIn('if !rdgen_local_password_allowed(&self.id) { config.password.clear(); }', core)

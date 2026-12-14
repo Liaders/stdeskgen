@@ -196,10 +196,8 @@ class RdgenDevicePasswords extends ChangeNotifier {
     _informationOpen = true;
     try {
       final generation = _generation;
-      final key = isDesktop && canConnect(id) ? await _automaticKey(id) : null;
+      final key = await automaticPreferenceKey(id);
       if (!context.mounted || generation != _generation || !has(id)) return;
-      var automatic = key != null && policies.getOption(key) == 'Y';
-      var updating = false;
       await showDialog<void>(
         context: context,
         builder: (c) => AlertDialog(
@@ -228,24 +226,7 @@ class RdgenDevicePasswords extends ChangeNotifier {
               Text(translate('You may be asked to confirm your identity with your account password.')),
               if (key != null && canConnect(id)) ...[
                 const Divider(height: 24),
-                StatefulBuilder(builder: (context, setState) => CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(translate('Automatically use password from server')),
-                  subtitle: Text(translate('Use for this device on this computer while your account confirmation is valid.')),
-                  value: automatic,
-                  onChanged: updating ? null : (value) async {
-                    if (value == null || generation != _generation || !canConnect(id)) return;
-                    setState(() => updating = true);
-                    final saved = await setAutomatic(id, value, expectedKey: key);
-                    if (!context.mounted) return;
-                    setState(() {
-                      if (saved) automatic = value;
-                      updating = false;
-                    });
-                    if (!saved) showToast(translate('Could not save automatic connection preference'));
-                  },
-                )),
+                RdgenAutomaticPasswordOption(service: this, id: id, preferenceKey: key),
               ],
             ])),
           actions: [
@@ -291,6 +272,13 @@ class RdgenDevicePasswords extends ChangeNotifier {
     }
   }
 
+  Future<String?> automaticPreferenceKey(String id) async {
+    if (!isDesktop || !canConnect(id)) return null;
+    final generation = _generation;
+    final key = await _automaticKey(id);
+    return generation == _generation && canConnect(id) ? key : null;
+  }
+
   Future<bool> automaticEnabled(String id) async {
     final key = await _automaticKey(id);
     return key != null && policies.getOption(key) == 'Y';
@@ -303,7 +291,9 @@ class RdgenDevicePasswords extends ChangeNotifier {
         !await current(token, server)) return false;
     try {
       await policies.setOption(key, enabled ? 'Y' : 'N');
-      return await current(token, server);
+      if (!await current(token, server)) return false;
+      notifyListeners();
+      return true;
     } catch (_) {
       return false;
     }
@@ -810,6 +800,70 @@ class RdgenDevicePasswords extends ChangeNotifier {
       if (flow != null && !flow.settled.isCompleted) flow.settled.complete();
     }
   }
+}
+
+// This preference applies to future attempts only. Neither dialog should
+// start a login or request identity confirmation when the checkbox changes.
+class RdgenAutomaticPasswordOption extends StatefulWidget {
+  final RdgenDevicePasswords service;
+  final String id, preferenceKey;
+  final bool compact;
+  const RdgenAutomaticPasswordOption({super.key, required this.service,
+      required this.id, required this.preferenceKey, this.compact = false});
+
+  @override
+  State<RdgenAutomaticPasswordOption> createState() => _AutomaticPasswordOptionState();
+}
+
+class _AutomaticPasswordOptionState extends State<RdgenAutomaticPasswordOption>
+    with WidgetsBindingObserver {
+  bool updating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The other dialog can belong to a different Flutter window.
+    if (state == AppLifecycleState.resumed && mounted) setState(() {});
+  }
+
+  Future<void> _change(bool? value) async {
+    if (value == null || updating || !widget.service.canConnect(widget.id)) return;
+    setState(() => updating = true);
+    final saved = await widget.service.setAutomatic(widget.id, value,
+        expectedKey: widget.preferenceKey);
+    if (!mounted) return;
+    setState(() => updating = false);
+    if (!saved) showToast(translate('Could not save automatic connection preference'));
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.service,
+    builder: (context, _) {
+      if (!isDesktop || !widget.service.canConnect(widget.id)) return const SizedBox.shrink();
+      return CheckboxListTile(
+        dense: widget.compact,
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        title: Text(translate('Automatically use password from server')),
+        subtitle: Text(translate(widget.compact
+            ? 'For this device while your account confirmation is valid.'
+            : 'Use for this device on this computer while your account confirmation is valid.')),
+        value: widget.service.policies.getOption(widget.preferenceKey) == 'Y',
+        onChanged: updating ? null : _change,
+      );
+    });
 }
 
 class RdgenServerPasswordButton extends StatelessWidget {

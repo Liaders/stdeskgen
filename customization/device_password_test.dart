@@ -749,6 +749,62 @@ void main() {
     matcher.expect(await model.automaticEnabled('123'), isFalse);
     matcher.expect(requests, 0);
   });
+  testWidgets('Connection checkbox and device key share a preference without logging in',
+      (tester) async {
+    final options = {'access_token': 'token', 'user_info': '{"name":"operator"}'};
+    var requests = 0;
+    final model = RdgenDevicePasswords(
+      currentToken: () => options['access_token']!,
+      currentServer: () async => 'https://console.test',
+      policies: RdgenPasswordPolicies(
+        getOption: (key) => options[key] ?? '',
+        setOption: (key, value) async { options[key] = value; },
+        currentServer: () async => 'https://console.test'),
+      requestOverride: (_) async {
+        requests++;
+        return http.Response('{}', 428);
+      });
+    await model.prepareDevice('123', const RdgenPasswordPolicy(
+        hasSavedPassword: true, canReveal: true));
+    final key = await model.automaticPreferenceKey('123');
+    matcher.expect(key, isNotNull);
+    matcher.expect(await model.automaticPreferenceKey('456'), isNull);
+    late BuildContext context;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (c) {
+      context = c;
+      return SizedBox(width: 380, child: Column(children: [
+        RdgenServerPasswordButton(onPressed: () { requests++; }),
+        RdgenAutomaticPasswordOption(service: model, id: '123',
+            preferenceKey: key!, compact: true),
+      ]));
+    }))));
+    final toggle = find.widgetWithText(CheckboxListTile, 'Automatically use password from server');
+    matcher.expect(tester.widget<CheckboxListTile>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    matcher.expect(await model.automaticEnabled('123'), isTrue);
+    matcher.expect(await model.automaticEnabled('456'), isFalse);
+    matcher.expect(find.byType(AlertDialog), findsNothing);
+    final info = model.showPasswordInformation(context, '123');
+    await tester.pumpAndSettle();
+    final inInfo = find.descendant(of: find.byType(AlertDialog), matching: toggle);
+    matcher.expect(tester.widget<CheckboxListTile>(inInfo).value, isTrue);
+    await tester.tap(inInfo);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+    await info;
+    matcher.expect(tester.widget<CheckboxListTile>(toggle).value, isFalse);
+    matcher.expect(await model.automaticEnabled('123'), isFalse);
+    matcher.expect(requests, 0);
+    model.applyDevicePresence('123', const RdgenPasswordPolicy(
+        hasSavedPassword: true, canReveal: false));
+    await tester.pumpAndSettle();
+    matcher.expect(toggle, findsNothing);
+    matcher.expect(await model.automaticPreferenceKey('123'), isNull);
+    matcher.expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Double clicking a password key never activates the device card',
       (tester) async {
     final model = RdgenDevicePasswords(currentToken: () => 'token');

@@ -169,6 +169,7 @@ def _apply_password_policy(root):
   var policy = const RdgenPasswordPolicy();
   var hasServerPassword = false;
   var loadingPolicy = false;
+  String? automaticKey;
   var submitted = false;
   var saveOnServer = false;
   var checkingConfirmation = false;
@@ -221,6 +222,9 @@ def _apply_password_policy(root):
                   dialogManager.showLoading(translate('Logging in...'), onCancel: closeConnection);
                 }, session: sessionId.toString()),
               )),
+            if (automaticKey != null)
+              RdgenAutomaticPasswordOption(service: rdgenDevicePasswords,
+                id: passwordPeerId, preferenceKey: automaticKey!, compact: true),
             const Divider(height: 24),
           ],
           if (policy.canSave) ...[
@@ -294,8 +298,11 @@ def _apply_password_policy(root):
         await rdgenDevicePasswords.prepareDevice(passwordPeerId, loaded, expectedToken: token, expectedServer: server);
         if (!active()) return;
         final remember = loaded.owned && (await bind.sessionGetRemember(sessionId: sessionId) ?? false);
-        if (!active()) return;
+        final preferenceKey = osUsernameController == null
+            ? await rdgenDevicePasswords.automaticPreferenceKey(passwordPeerId) : null;
+        if (!active() || token != bind.mainGetLocalOption(key: 'access_token')) return;
         setState(() {
+          automaticKey = preferenceKey;
           policy = loaded;
           hasServerPassword = rdgenDevicePasswords.has(passwordPeerId);
           rememberPassword = remember;
