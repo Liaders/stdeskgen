@@ -310,3 +310,18 @@ gets its measured natural name/ID width first; organization uses remaining
 space (up to 25 Unicode code points), and time stays full until the organization
 reaches its ellipsis/icon minimum. Only then does time shrink. Tooltips retain
 full values. List row height remains 45px on all decorated tabs.
+
+Windows account confirmations selected with “Remember until end of day” are
+stored as Generic Credentials in the current Windows user's Credential Manager
+under `StatusDesk/AccountConfirmation/v1`. Only the opaque server grant, its
+expiration and account-token/server scope hash are stored. Account passwords and
+Bearer tokens are not stored in this entry. Short confirmations remain in memory.
+Expired or invalid entries are deleted on read. Logout, account-token changes
+and server rejection remove the stored entry through the existing grant broker.
+Closing all client windows preserves day confirmations until their server deadline.
+Other platforms keep process-memory confirmations. A failed credential write
+falls back to memory and removes any older persistent entry.
+
+`test_client_preparation.py` verifies integration and runs the isolated Rust store
+tests when Cargo is installed. On Windows those tests use a separate credential
+target and exercise the real Credential Manager round trip and deletion.

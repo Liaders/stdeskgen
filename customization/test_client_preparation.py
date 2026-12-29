@@ -40,6 +40,7 @@ class ProductionSourceTests(unittest.TestCase):
             self.assertEqual(ffi.count('static RDGEN_CONFIRMATION:'), 1)
             self.assertIn('RDGEN_CONFIRMATION.lock().unwrap().clear()', ffi)
             self.assertIn('rdgen-confirmation-cas:', ffi)
+            self.check_confirmation_store(root, tools)
             self.assertNotIn('rdgen-password-grant', (root/'flutter/lib/utils/multi_window_manager.dart').read_text(encoding='utf-8'))
             connection = (root/'src/server/connection.rs').read_text(encoding='utf-8')
             self.assertEqual(connection.count('self.rdgen_password_verified = true;'), 1)
@@ -58,6 +59,26 @@ class ProductionSourceTests(unittest.TestCase):
             common = (root / 'flutter/lib/common.dart').read_text(encoding='utf-8')
             self.assertIn('dialogTheme: DialogThemeData(', common)
             self.assertIn('return rdgenWithWorkGroupOrigin(context, () async {', common)
+
+    def check_confirmation_store(self, root, tools):
+        module = root / 'src/rdgen_confirmation_store.rs'
+        self.assertEqual(module.read_text(encoding='utf-8'), (tools / 'password_confirmation_store.rs').read_text(encoding='utf-8'))
+        if not shutil.which('cargo'):
+            return
+        crate = root / 'confirmation-check'
+        crate.mkdir()
+        shutil.copyfile(module, crate / 'lib.rs')
+        (crate / 'Cargo.toml').write_text('''[package]
+name = "confirmation-store-check"
+version = "0.1.0"
+edition = "2021"
+[workspace]
+[lib]
+path = "lib.rs"
+[dependencies]
+serde_json = "1"
+''', encoding='utf-8')
+        subprocess.run(['cargo', 'test', '--quiet'], cwd=crate, check=True, timeout=180)
 
     def check_daily_password(self, root, tools):
         source = (root / 'src/server/connection.rs').read_text(encoding='utf-8')

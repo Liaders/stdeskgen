@@ -111,18 +111,25 @@ def _apply_password_policy(root):
         path.write_text(text.replace(old, new), encoding='utf-8')
     ffi = root/'src/flutter_ffi.rs'
     if ffi.exists():
-        # One process, many Flutter engines. Never store this value in config or IPC.
+        (root/'src/rdgen_confirmation_store.rs').write_text(
+            Path(__file__).with_name('password_confirmation_store.rs').read_text(encoding='utf-8'), encoding='utf-8')
+        # Share in memory; persist day grants only in Windows Credential Manager.
         entry = 'pub fn main_get_common_sync(key: String) -> SyncReturn<String> {'
-        patch(ffi, entry, """static RDGEN_CONFIRMATION: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        patch(ffi, entry, """#[path = "rdgen_confirmation_store.rs"]
+mod rdgen_confirmation_store;
+static RDGEN_CONFIRMATION: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 """ + entry + """
     if key == "rdgen-confirmation-read" {
-        return SyncReturn(RDGEN_CONFIRMATION.lock().unwrap().clone());
+        let mut slot = RDGEN_CONFIRMATION.lock().unwrap();
+        if slot.is_empty() { *slot = rdgen_confirmation_store::read(); }
+        return SyncReturn(slot.clone());
     }
     if let Some(payload) = key.strip_prefix("rdgen-confirmation-cas:") {
         if let Ok((old, new)) = serde_json::from_str::<(String, String)>(payload) {
             let mut slot = RDGEN_CONFIRMATION.lock().unwrap();
             if *slot == old {
+                rdgen_confirmation_store::write(&new);
                 *slot = new;
                 return SyncReturn("ok".to_owned());
             }
@@ -145,6 +152,7 @@ def _apply_password_policy(root):
         patch(ffi, setter, setter + """
     if key == "access_token" && (value.is_empty() || value != get_local_option(key.clone())) {
         RDGEN_CONFIRMATION.lock().unwrap().clear();
+        rdgen_confirmation_store::clear();
     }""")
     pub = root/'flutter/pubspec.yaml'
     if pub.exists():
